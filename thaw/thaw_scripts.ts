@@ -827,7 +827,9 @@ export class PortedNodes {
             // ped of THUG2's)
             this.count("goal peds (THUGPRO's goals)");
             const profile = profileFor([this.text(node.get("profile")), this.text(node.get("Type"))], this.assets);
-            return this.ped(node, profile, false, null, false);
+            const ped = this.ped(node, profile, false, null, false);
+            ped.entries.push(...this.flags(node, "AbsentInNetGames")); // (as THAW and THUGPRO have it)
+            return ped;
         }
         if (later && !(name instanceof Name && this.keepNamed.has(name.value)))
             return this.leftOut("goal / story / animal peds left out");
