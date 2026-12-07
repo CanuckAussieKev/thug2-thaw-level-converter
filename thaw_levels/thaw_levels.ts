@@ -411,14 +411,23 @@ export function zoneFiles(file: string): Map<string, Buffer> {
 }
 
 // TP-6: THAW's full zone archive (<zone>.pak.wpc, with the story's pieces; without its _sfx sub-zone), for the pieces
-// THUGPRO shows in network games that the net archive hasn't.
-export function fullArchive(thawFolder: string, zone: string): thugproEdits.FullArchive {
+// THUGPRO shows in network games that the net archive hasn't. `sfx` (TP-70): the _sfx sub-zone's collision objects -
+// its sound emitters' and trigger boxes', every one without faces - appended to the zone's, as THUGPRO's collision of
+// six areas has them (Z_BH 54, Z_HO 36, Z_SV2 69, Z_SR 22, Z_DT 40, Z_MA 55: all of them, after the zone's own).
+export function fullArchive(thawFolder: string, zone: string, sfx = false): thugproEdits.FullArchive {
     const file = findPath(resolveInstall(thawFolder, "thaw"), "data", "worlds", "worldzones", zone, `${zone}.pak.wpc`);
     if (file === null) throw new FormatError(`${zone}: no ${zone}.pak.wpc (TP-6 needs THAW's full archive)`);
     const files = zoneFiles(file);
+    const col = thaw.readCol(need(files, ".col"), `${zone}.col`);
+    if (sfx) {
+        for (const [entry, data] of thaw.pakFiles(file)) {
+            if (!(entry.flags & thaw.PAK_SFX) || entry.extension !== ".col") continue;
+            col.objects.push(...thaw.readCol(data, `${zone}_sfx.col`).objects);
+        }
+    }
     return {
         geom: thaw.readGeom(need(files, ".geom"), `${zone}.geom`),
-        col: thaw.readCol(need(files, ".col"), `${zone}.col`),
+        col,
         tex: thaw.readTex(need(files, ".tex"), `${zone}.tex`),
     };
 }
@@ -689,10 +698,6 @@ export function nightSectors(geom: thaw.Geom, names: ReadonlyMap<number, string>
 
 // --- collision --------------------------------------------------------------------------------------------------
 
-// A breakable's faces, as THUG2's own (its Airport's AP_Shatter_Roof pieces): non-collidable, trigger, no skater
-// shadow, invisible - THAW's had decal and camera-passes-through too (0xF0).
-const BREAKABLE_FACE = 0x1150;
-
 // A BSP tree moved by `shift`: its split points are world coordinates (in sixteenths), not relative to the box.
 // Left where they were, a moved object's queries all went down one side of each split and never found the faces
 // on the other: The Mall's floors at both ends of its escalator were missing (the walker stopped there, as at a
@@ -711,13 +716,14 @@ export function moveTree(node: thug2Col.BspNode, shift: readonly number[]): thug
 // THAW's collision is THUG2's (with the reaches and BSP trees): the face flags THUG2 doesn't have dropped, trigger
 // faces only for kill zones (THUG2 runs a trigger face's node's TriggerScript without checking it exists), moved
 // by `shift` (whole sixteenths: the fixed-point vertices are relative to the box, which moves with them; the BSP
-// trees' split points are world coordinates and move too).
+// trees' split points are world coordinates and move too). The breakables' faces are THAW's own too, as THUGPRO's
+// (round TPGEO3: The Mall's glass 0xF0 - non-collidable, the skater passes; some breakables are solid in THAW, e.g. East
+// LA's skatable 0x1 pieces: THUG2's 0x1150 made them fall-through).
 export function convertCol(
     col: thug2Col.ColFile,
     keepTriggers: (checksum: number) => boolean,
     shift: readonly number[],
     drop: ReadonlySet<number> = new Set(),
-    breakables: ReadonlySet<number> = new Set(),
     local: ReadonlySet<number> = new Set(),
 ): thug2Col.ColFile {
     const objects: thug2Col.ColObject[] = [];
@@ -734,9 +740,6 @@ export function convertCol(
             b,
             c,
         ]);
-        if (breakables.has(o.checksum)) {
-            o.faces = o.faces.map(([, terrain, a, b, c]) => [BREAKABLE_FACE, terrain, a, b, c]);
-        }
         if (moved && !local.has(o.checksum)) {
             // (not the LevelObjects': in their own space)
             const b = o.bbox;
@@ -1347,8 +1350,8 @@ export function convertLevelNodes(
     }
     let kills = nodes.killCommands(scriptQbs, restarts, names);
     const drawn = sectors.size ? new Set([...sectors].filter((s) => !lods.has(s) && !drop.has(s))) : null;
-    // The breakables (PC-THAW-4 breakable_faces: their faces THUG2's own; their trigger scripts THAW's, translated by
-    // thaw_scripts - --static: THUG2's own shatter instead, as kill scripts are)
+    // The breakables (PC-THAW-4 breakable_faces: their trigger scripts THAW's, translated by thaw_scripts - --static:
+    // THUG2's own shatter instead, as kill scripts are; their faces stay THAW's: convertCol)
     const breakingTriggers = portChange("breakable_faces")
         ? new Set(breakableTriggers(array, scriptQbs, names, drawn).keys())
         : new Set<number>();
@@ -1359,7 +1362,10 @@ export function convertLevelNodes(
     // The nodes left out (LOD copies, `drop`) become placeholders of a class convertNodes drops, before it renumbers
     // the Links - removed after, every node after one pointed its Links one place off (rails linked to the wrong
     // nodes: The Mall hung loading once its story blocker was left out).
-    const gone = new Set([...lods, ...drop]);
+    // (`drop`, the night-only sectors - PC-THAW-2 -: their nodes stay, as THAW's and THUGPRO's arrays have them - never
+    // created here, as nothing makes them without THAW's time of day; their TrickObject / Cluster count in the
+    // graffiti clusters' order. Only the sectors are left out - round TPGEO3)
+    const gone = new Set(lods);
     const placeholder = new Struct([[new Name(checksum("Class")), new Name(checksum("LeftOut"))]]);
     const original = array;
     array = array.map((n) => {
@@ -1374,7 +1380,7 @@ export function convertLevelNodes(
         made = new thawScripts.PortedNodes(
             array,
             names,
-            new Set([...sectors].filter((s) => !gone.has(s))),
+            new Set([...sectors].filter((s) => !gone.has(s) && !drop.has(s))),
             colObjects,
             scriptQbs,
             port.thug2,
@@ -1499,8 +1505,8 @@ export function convertLevelNodes(
     const breakingNames = nodes.killTriggerNames(converted, breakingTriggers);
     // (a breakable keeps THAW's Type=Crate: THUG2's own breakable glass has it too - Training's
     // SkWare_SecretRoom_Glass01, `Type=Crate` - and nothing in THUG2's exe tests it: Crate's checksum 0x19E7E55A is
-    // nowhere in it, so the Type can't have been what once stopped the skater at The Mall's glass - the faces, also
-    // changed then, stay THUG2's: convertCol, BREAKABLE_FACE.)
+    // nowhere in it, so the Type can't have been what once stopped the skater at The Mall's glass; the faces are THAW's
+    // again since round TPGEO3, as THUGPRO's: 0xF0, non-collidable - convertCol.)
     const triggers = nodes.killTriggerNames(converted, kills);
     if (made !== null) {
         // (the geometry whose trigger script runs keeps its trigger faces: gaps, sounds...)
@@ -1674,7 +1680,7 @@ function cmdConvert(args: Args): void {
         // TP-54: THUGPRO's scene, textures and collision are THAW's full zone archive's, not the net archive's (the
         // nodes AbsentInNetGames are left out of a network game by their flag)
         const edits = editsFor(zone);
-        const base = edits?.fullArchive ? fullArchive(args.thaw, zone) : null;
+        const base = edits?.fullArchive ? fullArchive(args.thaw, zone, edits.sfxCollision) : null;
         const colIn = base?.col ?? thaw.readCol(need(files, ".col"), `${zone}.col`);
         const shift =
             args.frame === "thugpro"
@@ -1787,24 +1793,11 @@ function cmdConvert(args: Args): void {
         // (TrickObject / Cluster stay on nodes without a scene sector as THAW has them and THUGPRO keeps them: the
         // graffiti code tolerates it - PC-THAW-5 retired, round TPPASS2-GEO)
         let nodeText = level.text;
-        let col = convertCol(
-            colIn,
-            (c) => level.triggers.has(c),
-            shift,
-            level.objectsGone,
-            level.breakables,
-            level.local,
-        );
+        let col = convertCol(colIn, (c) => level.triggers.has(c), shift, level.objectsGone, level.local);
         if (edits !== null) thugproEdits.applyFaceEdits(edits, col, nodeReport); // (TP-9)
         // (TP-37 / TP-38 / TP-39: THUGPRO's per-face edits of this zone's collision, hand_edits.ts)
-        let colEdits = handEdits.levelColEdits(COMPAT.colEdits, name);
-        if (colEdits?.face_values !== undefined) {
-            // (not the breakable glass: PC-THAW-4 gives it THUG2's own flags - THAW's stopped the skater at The Mall's glass)
-            const kept = Object.entries(colEdits.face_values).filter(
-                ([object]) => !level.breakables.has(handEdits.checksumOf(object)),
-            );
-            colEdits = { ...colEdits, face_values: Object.fromEntries(kept) };
-        }
+        // (the breakables' too: their faces are THAW's, as THUGPRO's - round TPGEO3)
+        const colEdits = handEdits.levelColEdits(COMPAT.colEdits, name);
         if (colEdits !== undefined) {
             const [edited, lines] = handEdits.applyColEdits(col, colEdits, name);
             col = edited;

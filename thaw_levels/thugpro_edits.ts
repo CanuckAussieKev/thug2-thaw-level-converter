@@ -83,6 +83,7 @@ export interface ZoneEdits {
     clusters: Record<string, string>; // TP-6: clusters THUGPRO renamed on every node (THAW's -> THUGPRO's)
     imported: string[]; // TP-6: sectors / collision objects brought from THAW's full archive
     fullArchive: boolean; // TP-54: every sector / collision object the full archive has and the net archive hasn't
+    sfxCollision: boolean; // TP-70: the full archive's _sfx sub-zone's collision objects (no faces) after the zone's
     removedNodes: string[];
     removedCollision: string[];
     removedSectors: string[];
@@ -99,6 +100,7 @@ export function emptyEdits(): ZoneEdits {
         clusters: {},
         imported: [],
         fullArchive: false,
+        sfxCollision: false,
         removedNodes: [],
         removedCollision: [],
         removedSectors: [],
@@ -120,7 +122,7 @@ export function zoneEdits(sections: Record<string, Record<string, unknown>>, zon
     const e7 = get<{ nodes?: string[]; collision?: string[]; sectors?: string[] }>("removed");
     const e8 = get<{ nodes?: AddedNode[] }>("added");
     const e9 = get<{ faces?: Record<string, FaceEdits> }>("collision");
-    const e54 = get<{ all?: boolean }>("full_archive");
+    const e54 = get<{ all?: boolean; sfx_collision?: boolean }>("full_archive");
     if (!e5 && !e6 && !e7 && !e8 && !e9 && !e54) return null;
     return {
         moved: e5?.moved ?? [],
@@ -130,6 +132,7 @@ export function zoneEdits(sections: Record<string, Record<string, unknown>>, zon
         clusters: e6?.clusters ?? {},
         imported: e6?.imported ?? [],
         fullArchive: e54?.all === true,
+        sfxCollision: e54?.sfx_collision === true,
         removedNodes: e7?.nodes ?? [],
         removedCollision: e7?.collision ?? [],
         removedSectors: e7?.sectors ?? [],
