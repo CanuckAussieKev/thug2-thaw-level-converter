@@ -37,6 +37,7 @@ import { StructError } from "thug2-level-converter-core/lib/struct.ts";
 import { titleCase, valueText } from "thug2-level-converter-core/lib/text.ts";
 import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
+import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import { applyNodeFlags, nodeFlagScript } from "../thaw/node_flags.ts";
 import * as thaw from "../thaw/thaw.ts";
 import * as thawScripts from "../thaw/thaw_scripts.ts";
@@ -111,6 +112,9 @@ export const COMPAT = {
     thugproNew: {} as Record<string, thugproNew.ZoneNew>,
     // TP-40: THUGPRO's node flag values where they differ from THAW's non-story ones, per zone (zoneNodeFlags)
     nodeFlagValues: new Map<string, Map<number, NodeFlagValue>>(),
+    // TP-70: THUGPRO's goal scripts (thug2-thugpro-compat/thugpro_goals.ts); the install, once cmdConvert opened it
+    goals: { enabled: false, engineOnly: new Set<number>() } as thugproGoals.GoalSettings,
+    goalsInstall: null as thugproGoals.ThugproScripts | null,
 };
 
 // TP-40 (thaw_levels.json `node_flag_values`): one flag's value in THUGPRO's table and in THAW's non-story state.
@@ -154,6 +158,7 @@ export function setCompat(name: string, withThugproNew = true): void {
     const profile = compat.load(name);
     COMPAT.thugproNew = withThugproNew ? thugproNew.fromEntries(compat.thugproNew(profile, "thaw_levels")) : {};
     COMPAT.levelNames = new Map(Object.entries(profile.section("thaw_levels", "level_names")) as [string, string][]);
+    COMPAT.goals = thugproGoals.goalSettings(profile.file("thaw_levels"));
     COMPAT.frameKept = new Set(
         ((profile.section("thaw_levels", "frame_kept") as { zones?: string[] }).zones ?? []) as string[],
     );
@@ -1093,6 +1098,7 @@ export interface LevelNodes {
     scripts: Map<number, Buffer>;
     local: Set<number>;
     objectsGone: Set<number>;
+    goalsScript: string | null; // the level's goals_script (with a Port): THUGPRO's (TP-70) or ours, goalsName
 }
 
 // The node array: kept nodes and kill zones (THUG2's SK3_KillSkater, each naming a restart) as <name>.qb; with a
@@ -1390,6 +1396,8 @@ export function convertLevelNodes(
         );
         for (const d of extra?.drivers ?? []) made.drivers.add(d);
         for (const k of namedByScripts(extra?.scripts ?? new Map())) made.keepNamed.add(k);
+        // (TP-73: the goal peds THUGPRO's goal scripts name)
+        if (COMPAT.goalsInstall !== null) made.goalPeds = thugproGoals.goalNodes(COMPAT.goalsInstall, name, port.thug2);
         for (const model of port.thawModels) made.thawModels.add(model);
         const m = made;
         array = array.map((n) => (n instanceof Struct ? (m.convert(n) ?? n) : n));
@@ -1499,6 +1507,37 @@ export function convertLevelNodes(
             if (t instanceof Name && bad.has(t.value) && !ours.has(t.value)) n.remove("TriggerScript");
         }
     }
+    // TP-70: THUGPRO's goal scripts - its goals_script, the level scripts it reaches that ours hasn't, THUGPRO's global
+    // ones / values they need (thug2-thugpro-compat/thugpro_goals.ts); THUGPRO's install not there: ours, goalsScriptNs
+    let goals: thugproGoals.GoalScripts | null = null;
+    if (port !== null && COMPAT.goalsInstall !== null) {
+        const defined = new Set([
+            ...scripts.keys(),
+            ...kills.keys(),
+            ...breakables.keys(),
+            ...[...extraText.matchAll(/^script\s+(\w+)/gim)].map((m) => checksum(m[1]!)),
+        ]);
+        goals = thugproGoals.goalScripts({
+            thugpro: COMPAT.goalsInstall,
+            key: name,
+            thug2: port.thug2,
+            ours: {
+                scripts: defined,
+                nodes: new Set(
+                    converted.flatMap((n) => {
+                        const v = n.get("Name");
+                        return v instanceof Name ? [v.value] : [];
+                    }),
+                ),
+            },
+            engineOnly: COMPAT.goals.engineOnly,
+        });
+        if (goals !== null) {
+            for (const [k, v] of goals.scripts) scripts.set(k, v);
+            for (const [k, v] of goals.names) if (!names.has(k)) names.set(k, v);
+            report.push(...goals.report);
+        }
+    }
     const killZones = nodes.killTriggerNames(converted, kills).size;
     for (const [k, v] of breakables) kills.set(k, v);
     // (the nodes whose trigger script - still there: portScripts takes off the ones it couldn't bring - breaks them)
@@ -1537,7 +1576,7 @@ export function convertLevelNodes(
         netRailsText +
         (extra?.setupNs ?? "") +
         (extra?.optionItemsNs ?? "") +
-        (port !== null ? goalsScriptNs(name) : "");
+        (port === null ? "" : goals !== null ? goals.globalsNs : goalsScriptNs(name));
     if (breakingNames.size) {
         // The breakables' glass sound (THAW's MA_BreakGlass plays HitGlassPane2x; THUG2 has it too, loaded per level):
         // loaded by the level's LoadTerrain, which load_level runs while loading (the level-specific sounds script
@@ -1556,7 +1595,18 @@ export function convertLevelNodes(
             `${breakingNames.size} breakables; ${lods.size} LOD sectors left out`,
     );
     if (scriptReport) report.push(`  ${scriptReport}`);
-    return { drop: ourReplaced, triggers, lods, breakables: breakingNames, text, scripts, local, objectsGone };
+    const goalsScript = port === null ? null : (goals?.goalsScript ?? goalsName(name));
+    return {
+        drop: ourReplaced,
+        triggers,
+        lods,
+        breakables: breakingNames,
+        text,
+        scripts,
+        local,
+        objectsGone,
+        goalsScript,
+    };
 }
 
 // --- converting -------------------------------------------------------------------------------------------------
@@ -1658,6 +1708,8 @@ function cmdConvert(args: Args): void {
     const manifest: { levels: Record<string, unknown>[] } = { levels: [] };
     const report: string[] = [];
     const port = args.static ? null : new Port(args, names);
+    // TP-70: THUGPRO's goal scripts, read from its install (none there: our goals_script, goalsScriptNs)
+    COMPAT.goalsInstall = port !== null && COMPAT.goals.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
     const sky = convertSky(args, out, report);
     // PC-THAW-14: THAW's own models the register lists (with --static no objects are made: none)
     if (port !== null)
@@ -1833,7 +1885,7 @@ function cmdConvert(args: Args): void {
             lighting: {},
             // (TPN-THAW-5: the loading sounds and host options' default state, run by load_level / reset_level)
             ...(extra?.setupNs ? { setup_script: setupName } : {}),
-            ...(port !== null ? { goals_script: goalsName(name) } : {}),
+            ...(level.goalsScript !== null ? { goals_script: level.goalsScript } : {}),
         });
     }
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);

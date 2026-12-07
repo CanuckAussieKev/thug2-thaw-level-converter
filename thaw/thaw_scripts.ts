@@ -480,6 +480,8 @@ export class PortedNodes {
     readonly local = new Set<number>(); // the LevelObjects' names: their sectors and collision in their own space
     readonly objectContexts = new Map<number, ObjectContext>(); // the made objects scripts may address (`name:member`)
     readonly gone = new Set<number>(); // LevelObjects not made (no sector): their collision left out too
+    // TP-70: the goal peds THUGPRO's goal scripts name (its goals create them by name: the goal's pro)
+    goalPeds: ReadonlySet<number> = new Set();
     readonly counts = new Map<string, number>();
     lifePeds = 0;
     readonly pedPaths = new Set<number>();
@@ -795,8 +797,16 @@ export class PortedNodes {
     }
 
     pedestrian(node: Struct): Struct {
+        const name = node.get("Name");
         const later = !this.wantedPed(node);
-        if (later && !this.keepNamed.has((node.get("Name") as Name).value))
+        if (later && name instanceof Name && this.goalPeds.has(name.value)) {
+            // (TP-73: a goal's pro of THUGPRO's goals - not there at the start, the goal creates it by name; a standing
+            // ped of THUG2's)
+            this.count("goal peds (THUGPRO's goals)");
+            const profile = profileFor([this.text(node.get("profile")), this.text(node.get("Type"))], this.assets);
+            return this.ped(node, profile, false, null, false);
+        }
+        if (later && !(name instanceof Name && this.keepNamed.has(name.value)))
             return this.leftOut("goal / story / animal peds left out");
         const links = this.waypointLinks(node);
         const profile = profileFor([this.text(node.get("profile")), this.text(node.get("Type"))], this.assets);
