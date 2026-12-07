@@ -1396,8 +1396,9 @@ export function convertLevelNodes(
         );
         for (const d of extra?.drivers ?? []) made.drivers.add(d);
         for (const k of namedByScripts(extra?.scripts ?? new Map())) made.keepNamed.add(k);
-        // (TP-73: the goal peds THUGPRO's goal scripts name)
-        if (COMPAT.goalsInstall !== null) made.goalPeds = thugproGoals.goalNodes(COMPAT.goalsInstall, name, port.thug2);
+        // (TP-73: the goal pieces THUGPRO's goal scripts name - pros, letters)
+        if (COMPAT.goalsInstall !== null)
+            made.goalNodes = thugproGoals.goalNodes(COMPAT.goalsInstall, name, port.thug2);
         for (const model of port.thawModels) made.thawModels.add(model);
         const m = made;
         array = array.map((n) => (n instanceof Struct ? (m.convert(n) ?? n) : n));

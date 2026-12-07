@@ -480,8 +480,9 @@ export class PortedNodes {
     readonly local = new Set<number>(); // the LevelObjects' names: their sectors and collision in their own space
     readonly objectContexts = new Map<number, ObjectContext>(); // the made objects scripts may address (`name:member`)
     readonly gone = new Set<number>(); // LevelObjects not made (no sector): their collision left out too
-    // TP-70: the goal peds THUGPRO's goal scripts name (its goals create them by name: the goal's pro)
-    goalPeds: ReadonlySet<number> = new Set();
+    // TP-70: the goal pieces THUGPRO's goal scripts name (its goals create them by name: the goal's pro, the SKATE /
+    // COMBO letters)
+    goalNodes: ReadonlySet<number> = new Set();
     readonly counts = new Map<string, number>();
     lifePeds = 0;
     readonly pedPaths = new Set<number>();
@@ -623,6 +624,28 @@ export class PortedNodes {
                         ...this.base(node, "GameObject"),
                         ...node.entries.filter(([k]) => k !== null && FLAG_KEYS.has(k.value)),
                         ...this.flags(node, "CreatedAtStart", "AbsentInNetGames", "NeverSuspend"),
+                    ],
+                    node,
+                    scriptPort.OBJECT,
+                );
+            }
+            if (
+                this.goalNodes.has(name.value) &&
+                typeof model === "string" &&
+                (this.assets === null || this.assets.modelExists(model))
+            ) {
+                // (TP-70: a pick-up of THUGPRO's goals - THUG2 has its model, the SKATE / COMBO letters; the goal
+                // makes it by name)
+                this.count("goal objects (THUGPRO's goals)");
+                const type = node.get("Type") ?? node.get("type");
+                return this.made(
+                    [
+                        ...this.base(node, "GameObject"),
+                        ...(type instanceof Name ? ([[key(this.names, "Type"), type]] as Entry[]) : []),
+                        [key(this.names, "model"), model],
+                        [key(this.names, "lod_dist1"), 400],
+                        [key(this.names, "lod_dist2"), 401],
+                        ...this.flags(node, "CreatedAtStart", "AbsentInNetGames"),
                     ],
                     node,
                     scriptPort.OBJECT,
@@ -799,7 +822,7 @@ export class PortedNodes {
     pedestrian(node: Struct): Struct {
         const name = node.get("Name");
         const later = !this.wantedPed(node);
-        if (later && name instanceof Name && this.goalPeds.has(name.value)) {
+        if (later && name instanceof Name && this.goalNodes.has(name.value)) {
             // (TP-73: a goal's pro of THUGPRO's goals - not there at the start, the goal creates it by name; a standing
             // ped of THUG2's)
             this.count("goal peds (THUGPRO's goals)");
