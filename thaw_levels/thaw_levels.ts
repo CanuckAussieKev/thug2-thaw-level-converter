@@ -35,6 +35,7 @@ import { requireNs } from "thug2-level-converter-core/lib/neverscript.ts";
 import { formatG, maxOf, minOf, parseFloatStrict, roundHalfEven } from "thug2-level-converter-core/lib/numbers.ts";
 import { StructError } from "thug2-level-converter-core/lib/struct.ts";
 import { titleCase, valueText } from "thug2-level-converter-core/lib/text.ts";
+import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import { applyNodeFlags, nodeFlagScript } from "../thaw/node_flags.ts";
 import * as thaw from "../thaw/thaw.ts";
@@ -94,6 +95,12 @@ export const COMPAT = {
     prefixKept: new Map<string, Set<string>>(),
     // TP-53: THAW's face flag bits 0x4000 / 0x8000 kept, as THUGPRO's collision has them
     faceHighBits: false,
+    // TP-65: exact float vertices, not THUG2's sixteenth grid (THUGPRO's collision has none on the grid; a moved object's
+    // vertices were rounded by up to 0.031)
+    floatVerts: false,
+    // TP-66: the trigger bit of a face stays whatever the node (THUGPRO's collision keeps THAW's)
+    keepTriggerFaces: false,
+    colEdits: {} as Record<string, unknown>, // TP-37 / 38 / 39: hand_edits by zone (hand_edits.levelColEdits)
     // TP-52: the node classes THUGPRO keeps whole (THAW's keys), the ones of them made but not created, the keys it takes off
     nodeClasses: { keep: new Set<string>(), notMade: new Set<string>(), unset: new Map<string, string[]>() },
     frameAdjust: new Map<string, number[]>(),
@@ -167,6 +174,11 @@ export function setCompat(name: string, withThugproNew = true): void {
     };
     COMPAT.faceHighBits =
         (profile.section("thaw_levels", "face_flags") as { keep_high_bits?: boolean }).keep_high_bits === true;
+    COMPAT.floatVerts =
+        (profile.section("thaw_levels", "collision_format") as { fixed_point?: boolean }).fixed_point === false;
+    COMPAT.keepTriggerFaces =
+        (profile.section("thaw_levels", "face_flags") as { keep_trigger_faces?: boolean }).keep_trigger_faces === true;
+    COMPAT.colEdits = profile.section("thaw_levels", "hand_edits");
     COMPAT.frameAdjust = new Map(
         Object.entries(profile.section("thaw_levels", "frame_adjust")) as [string, number[]][],
     );
@@ -351,7 +363,9 @@ export function thugproFrame(zone: string, array: readonly QbValue[], _names: Re
             if (pos instanceof Vector && pos.kind === "vector") {
                 // (zip: as many as both have)
                 const n = Math.min(pos.values.length, adjust.length);
-                return sixteenths(pos.values.slice(0, n).map((x, k) => -x + adjust[k]!));
+                const exact = pos.values.slice(0, n).map((x, k) => -x + adjust[k]!);
+                // (TP-65: THUGPRO's frame is exact, its collision vertices are floats - no rounding to the grid)
+                return COMPAT.floatVerts ? exact : sixteenths(exact);
             }
         }
     }
@@ -712,7 +726,7 @@ export function convertCol(
     for (const original of col.objects) {
         if (drop.has(original.checksum)) continue;
         const o = { ...original };
-        const keep = keepTriggers(o.checksum);
+        const keep = COMPAT.keepTriggerFaces || keepTriggers(o.checksum); // (TP-66)
         o.faces = o.faces.map(([flags, terrain, a, b, c]) => [
             keep ? flags & faceKeep : flags & faceKeep & ~thug2Col.FACE_TRIGGER,
             terrain,
@@ -739,6 +753,7 @@ export function convertCol(
             o.verts = o.verts.map((v) => [v[0]! + shift[0]!, v[1]! + shift[1]!, v[2]! + shift[2]!]);
             o.bsp = moveTree(o.bsp, shift);
         }
+        if (COMPAT.floatVerts) o.fixedVerts = 0; // (TP-65)
         objects.push(o);
     }
     const out: thug2Col.ColFile = { objects };
@@ -1742,12 +1757,10 @@ function cmdConvert(args: Args): void {
                     .join(", ")}`,
             );
         }
-        let [nodeText, cleared] = nodes.stripMissingTrickObjects(level.text, sceneSectors);
-        if (cleared) {
-            writeLevelQb(args.ns, nodeText, path.join(levelDir, `${name}.qb`), level.scripts, names, level.drop);
-            nodeReport.push(`  ${cleared} geometry nodes without a scene sector: TrickObject / Cluster dropped`);
-        }
-        const col = convertCol(
+        // (TrickObject / Cluster stay on nodes without a scene sector as THAW has them and THUGPRO keeps them: the
+        // graffiti code tolerates it - PC-THAW-5 retired, round TPPASS2-GEO)
+        let nodeText = level.text;
+        let col = convertCol(
             colIn,
             (c) => level.triggers.has(c),
             shift,
@@ -1756,6 +1769,20 @@ function cmdConvert(args: Args): void {
             level.local,
         );
         if (edits !== null) thugproEdits.applyFaceEdits(edits, col, nodeReport); // (TP-9)
+        // (TP-37 / TP-38 / TP-39: THUGPRO's per-face edits of this zone's collision, hand_edits.ts)
+        let colEdits = handEdits.levelColEdits(COMPAT.colEdits, name);
+        if (colEdits?.face_values !== undefined) {
+            // (not the breakable glass: PC-THAW-4 gives it THUG2's own flags - THAW's stopped the skater at The Mall's glass)
+            const kept = Object.entries(colEdits.face_values).filter(
+                ([object]) => !level.breakables.has(handEdits.checksumOf(object)),
+            );
+            colEdits = { ...colEdits, face_values: Object.fromEntries(kept) };
+        }
+        if (colEdits !== undefined) {
+            const [edited, lines] = handEdits.applyColEdits(col, colEdits, name);
+            col = edited;
+            nodeReport.push(...lines);
+        }
         // (restarts over nothing - the shops' interiors - or over a kill zone: no network spawns, no kill targets)
         let groundReport: string[];
         // (PC-THAW-6 ground_restarts)
