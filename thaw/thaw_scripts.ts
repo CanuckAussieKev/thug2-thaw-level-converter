@@ -485,6 +485,9 @@ export class PortedNodes {
     readonly pedPaths = new Set<number>();
     // TPN-THAW-4: THUGPRO's car scripts (not THAW's, so not in scriptQbs) that drive the car along its path
     readonly drivers = new Set<number>();
+    // TP-70: nodes a THUGPRO script brings creates / kills by name (`Create name=X`): a ped or car not there at the
+    // start is kept (made without CreatedAtStart), so the host's option toggles have the node to create
+    readonly keepNamed = new Set<number>();
     // PC-THAW-14: the models (lower case, as nodes name them) converted from THAW's own data\models
     // (thaw_levels.convertThawModel): their Vehicles keep THAW's model and its rails
     readonly thawModels = new Set<string>();
@@ -767,14 +770,14 @@ export class PortedNodes {
         return this.indices.get(node);
     }
 
-    private ped(node: Struct, profile: string, walking: boolean, links: number[] | null): Struct {
+    private ped(node: Struct, profile: string, walking: boolean, links: number[] | null, atStart = true): Struct {
         const n = this.names;
         // (the skeleton the THUG2 profile's model is rigged to: a woman's on THPS6_human was twisted - ped_rigs.ts)
         const rig = this.assets !== null ? this.assets.rig(profile) : pedRigs.MALE;
         const entries: Entry[] = [
             ...this.base(node, "Pedestrian"),
             [key(n, "Type"), key(n, rig.type)],
-            [null, key(n, "CreatedAtStart")],
+            ...(atStart ? ([[null, key(n, "CreatedAtStart")]] as Entry[]) : []),
             [key(n, "PedAI_Type"), key(n, "Stand")],
             [key(n, "skeletonName"), key(n, rig.skeleton)],
             [key(n, "AnimName"), key(n, rig.anims)],
@@ -790,10 +793,12 @@ export class PortedNodes {
     }
 
     pedestrian(node: Struct): Struct {
-        if (!this.wantedPed(node)) return this.leftOut("goal / story / animal peds left out");
+        const later = !this.wantedPed(node);
+        if (later && !this.keepNamed.has((node.get("Name") as Name).value))
+            return this.leftOut("goal / story / animal peds left out");
         const links = this.waypointLinks(node);
         const profile = profileFor([this.text(node.get("profile")), this.text(node.get("Type"))], this.assets);
-        return this.ped(node, profile, links !== null, links);
+        return this.ped(node, profile, links !== null, links, !later);
     }
 
     lifeNode(node: Struct): Struct {
@@ -819,7 +824,8 @@ export class PortedNodes {
 
     vehicle(node: Struct): Struct {
         const n = this.names;
-        if (!node.hasFlag("CreatedAtStart")) return this.leftOut("cars not there at the start left out");
+        if (!node.hasFlag("CreatedAtStart") && !this.keepNamed.has((node.get("Name") as Name).value))
+            return this.leftOut("cars not there at the start left out");
         let model = node.get("model");
         if (typeof model === "string" && this.thawModels.has(model.toLowerCase())) return this.thawModelVehicle(node);
         if (!(typeof model === "string" && this.assets !== null && this.assets.modelExists(model))) {

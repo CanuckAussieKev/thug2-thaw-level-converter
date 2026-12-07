@@ -683,12 +683,7 @@ export function extractZone(zone: string, src: Sources): ZoneExtract {
             count("added awaiting");
             // TPN-THAW-3: THUGPRO's node, by reference (unless nothing of it would be there)
             const nm = text(k);
-            if (cls === "vehicle" && !t.hasFlag("CreatedAtStart")) {
-                leftOut(
-                    nm,
-                    `a vehicle not there at the start (THUGPRO's scripts make it): our port makes only the cars there at the start${typeof model === "string" ? ` - its model ${model} not needed either` : ""}`,
-                );
-            } else if (cls === "levelobject" && !tpScene.has(k) && !netGeom.sectors.some((s) => s.checksum === k)) {
+            if (cls === "levelobject" && !tpScene.has(k) && !netGeom.sectors.some((s) => s.checksum === k)) {
                 leftOut(
                     nm,
                     "a LevelObject without a scene sector in THUGPRO's level or ours (nothing to draw - THUGPRO has them all at one point, AbsentInNetGames); our port leaves such objects out (thaw_scripts.levelObject)",

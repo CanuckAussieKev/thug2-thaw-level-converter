@@ -1026,6 +1026,20 @@ export function addNewNodes(
     return out;
 }
 
+// The nodes THUGPRO's scripts address as `name=X` (TP-70: Create / Kill of a ped or car the host's options switch).
+export function namedByScripts(scripts: ReadonlyMap<number, Buffer>): Set<number> {
+    const nameKey = checksum("Name");
+    const out = new Set<number>();
+    for (const code of scripts.values()) {
+        const toks = [...qb.tokens(Buffer.concat([code.subarray(6), Buffer.from([0])]), true)];
+        toks.forEach(([, t, p], i) => {
+            if (t === 0x16 && p.readUInt32LE(0) === nameKey && toks[i + 1]?.[1] === 0x07 && toks[i + 2]?.[1] === 0x16)
+                out.add(toks[i + 2]![2].readUInt32LE(0));
+        });
+    }
+    return out;
+}
+
 // THUGPRO's scripts that name a node ours hasn't (our port left it out): `name=X` (Kill / Create...) or `X:` - a
 // statement on an object that isn't there runs on object 0, the skater (docs/script-runtime.md 4.2: Obj_MoveToRelPos
 // would move the skater). Those scripts are left out (reported); the rest are returned.
@@ -1369,6 +1383,7 @@ export function convertLevelNodes(
             shift,
         );
         for (const d of extra?.drivers ?? []) made.drivers.add(d);
+        for (const k of namedByScripts(extra?.scripts ?? new Map())) made.keepNamed.add(k);
         for (const model of port.thawModels) made.thawModels.add(model);
         const m = made;
         array = array.map((n) => (n instanceof Struct ? (m.convert(n) ?? n) : n));
