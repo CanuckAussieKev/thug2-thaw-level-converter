@@ -739,7 +739,8 @@ export class PortedNodes {
 
     waypoint(node: Struct): Struct {
         const n = this.names;
-        const flags: Entry[] = node.hasFlag("CreatedAtStart") ? [[null, key(n, "CreatedAtStart")]] : [];
+        // (TPMATCH-THAW: THAW's AbsentInNetGames kept - THUGPRO's waypoints have it as THAW's do)
+        const flags: Entry[] = this.flags(node, "CreatedAtStart", "AbsentInNetGames");
         let ped: Entry[] = [];
         const index = this.index(node);
         if (index !== undefined && this.pedPaths.has(index)) {

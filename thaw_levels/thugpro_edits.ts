@@ -82,6 +82,7 @@ export interface ZoneEdits {
     flags: FlagEdit[];
     clusters: Record<string, string>; // TP-6: clusters THUGPRO renamed on every node (THAW's -> THUGPRO's)
     imported: string[]; // TP-6: sectors / collision objects brought from THAW's full archive
+    fullArchive: boolean; // TP-54: every sector / collision object the full archive has and the net archive hasn't
     removedNodes: string[];
     removedCollision: string[];
     removedSectors: string[];
@@ -97,6 +98,7 @@ export function emptyEdits(): ZoneEdits {
         flags: [],
         clusters: {},
         imported: [],
+        fullArchive: false,
         removedNodes: [],
         removedCollision: [],
         removedSectors: [],
@@ -118,7 +120,8 @@ export function zoneEdits(sections: Record<string, Record<string, unknown>>, zon
     const e7 = get<{ nodes?: string[]; collision?: string[]; sectors?: string[] }>("removed");
     const e8 = get<{ nodes?: AddedNode[] }>("added");
     const e9 = get<{ faces?: Record<string, FaceEdits> }>("collision");
-    if (!e5 && !e6 && !e7 && !e8 && !e9) return null;
+    const e54 = get<{ all?: boolean }>("full_archive");
+    if (!e5 && !e6 && !e7 && !e8 && !e9 && !e54) return null;
     return {
         moved: e5?.moved ?? [],
         renamed: e5?.renamed ?? [],
@@ -126,6 +129,7 @@ export function zoneEdits(sections: Record<string, Record<string, unknown>>, zon
         flags: e6?.nodes ?? [],
         clusters: e6?.clusters ?? {},
         imported: e6?.imported ?? [],
+        fullArchive: e54?.all === true,
         removedNodes: e7?.nodes ?? [],
         removedCollision: e7?.collision ?? [],
         removedSectors: e7?.sectors ?? [],
@@ -249,14 +253,23 @@ export function applyGeometryEdits(
 ): void {
     // TP-6: pieces brought from the full archive (sector, its materials and textures; collision object)
     let imported = 0;
-    if (edits.imported.length) {
+    if (edits.imported.length || edits.fullArchive) {
         const f = full();
         const sectors = new Set(geom.sectors.map((s) => s.checksum));
         const objects = new Set(col.objects.map((o) => o.checksum));
         const materials = new Set(geom.materials.map((m) => m.checksum));
         const texs = new Set(textures.textures.map((t) => t.checksum));
-        for (const text of edits.imported) {
-            const c = nameValue(text);
+        // (TP-54: every piece of the full archive the net archive hasn't - the AbsentInNetGames objects' - after the
+        // listed ones; a checksum without a name is as good as a name)
+        const wanted = [
+            ...edits.imported.map((text) => [text, nameValue(text)] as const),
+            ...(edits.fullArchive
+                ? [...new Set([...f.geom.sectors.map((x) => x.checksum), ...f.col.objects.map((x) => x.checksum)])].map(
+                      (c) => [`#${c.toString(16).toUpperCase().padStart(8, "0")}`, c] as const,
+                  )
+                : []),
+        ];
+        for (const [text, c] of wanted) {
             const s = f.geom.sectors.find((x) => x.checksum === c);
             if (s !== undefined && !sectors.has(c)) {
                 geom.sectors.push(s);

@@ -52,6 +52,7 @@ import * as thaw from "../thaw/thaw.ts";
 import {
     COMPAT,
     findPath,
+    keepsPrefix,
     LEVELS,
     levelName,
     MULTIPLAYER_NAME,
@@ -269,7 +270,9 @@ export function extractSpawns(
     multiplayerNames(own, zone, names);
     const strip = (text: string): string => {
         const prefix = `${zone.toLowerCase()}_`;
-        return text.toLowerCase().startsWith(prefix) && MULTIPLAYER_NAME.test(text.slice(prefix.length))
+        return text.toLowerCase().startsWith(prefix) &&
+            MULTIPLAYER_NAME.test(text.slice(prefix.length)) &&
+            !keepsPrefix(zone, text.slice(prefix.length))
             ? text.slice(prefix.length)
             : text;
     };

@@ -29,6 +29,7 @@ import {
     COMPAT,
     FACE_KEEP,
     findPath,
+    keepsPrefix,
     LEVELS,
     levelName,
     MULTIPLAYER_NAME,
@@ -78,7 +79,11 @@ function inventory(zone: string, thawFolder: string, thugpro: string, names: Nam
     };
     const norm = (name: string): string => {
         const l = name.toLowerCase();
-        return l.startsWith(`${low}_`) && MULTIPLAYER_NAME.test(l.slice(low.length + 1)) ? l.slice(low.length + 1) : l;
+        return l.startsWith(`${low}_`) &&
+            MULTIPLAYER_NAME.test(l.slice(low.length + 1)) &&
+            !keepsPrefix(zone, l.slice(low.length + 1))
+            ? l.slice(low.length + 1)
+            : l;
     };
     const posOf = (n: Struct): number[] | null => {
         let v = n.get("Pos");
@@ -387,7 +392,11 @@ function compareOurs(zone: string, levels: string, thugpro: string, names: Names
     const text = (v: number): string => names.get(v) ?? `#${hex8(v)}`;
     const norm = (name: string): string => {
         const l = name.toLowerCase();
-        return l.startsWith(`${low}_`) && MULTIPLAYER_NAME.test(l.slice(low.length + 1)) ? l.slice(low.length + 1) : l;
+        return l.startsWith(`${low}_`) &&
+            MULTIPLAYER_NAME.test(l.slice(low.length + 1)) &&
+            !keepsPrefix(zone, l.slice(low.length + 1))
+            ? l.slice(low.length + 1)
+            : l;
     };
     const qbFile = path.join(levels, mine, `${mine}.qb`);
     if (!fs.existsSync(qbFile)) exitWith(`not converted: ${qbFile}`);

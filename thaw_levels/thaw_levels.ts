@@ -90,6 +90,12 @@ const BY_ZONE = new Map(LEVELS.map((level) => [level[0].toLowerCase(), level]));
 export const COMPAT = {
     levelNames: new Map<string, string>(),
     frameKept: new Set<string>(),
+    // TP-50: per area, the kinds of game-mode node (ctf, flag, koth, team_restart) that keep the zone prefix in THUGPRO
+    prefixKept: new Map<string, Set<string>>(),
+    // TP-53: THAW's face flag bits 0x4000 / 0x8000 kept, as THUGPRO's collision has them
+    faceHighBits: false,
+    // TP-52: the node classes THUGPRO keeps whole (THAW's keys), the ones of them made but not created, the keys it takes off
+    nodeClasses: { keep: new Set<string>(), notMade: new Set<string>(), unset: new Map<string, string[]>() },
     frameAdjust: new Map<string, number[]>(),
     spawns: new Map<string, ZoneSpawns>(),
     // TP-5...TP-9: THUGPRO's other hand edits (thugpro_edits.ts), the profile's sections by name
@@ -144,6 +150,23 @@ export function setCompat(name: string, withThugproNew = true): void {
     COMPAT.frameKept = new Set(
         ((profile.section("thaw_levels", "frame_kept") as { zones?: string[] }).zones ?? []) as string[],
     );
+    COMPAT.prefixKept = new Map(
+        Object.entries(
+            (profile.section("thaw_levels", "prefix_kept") as { zones?: Record<string, string[]> }).zones ?? {},
+        ).map(([zone, kinds]) => [zone.toUpperCase(), new Set(kinds)]),
+    );
+    const classes = profile.section("thaw_levels", "node_classes") as {
+        keep?: string[];
+        not_made?: string[];
+        unset?: Record<string, string[]>;
+    };
+    COMPAT.nodeClasses = {
+        keep: new Set(classes.keep ?? []),
+        notMade: new Set(classes.not_made ?? []),
+        unset: new Map(Object.entries(classes.unset ?? {})),
+    };
+    COMPAT.faceHighBits =
+        (profile.section("thaw_levels", "face_flags") as { keep_high_bits?: boolean }).keep_high_bits === true;
     COMPAT.frameAdjust = new Map(
         Object.entries(profile.section("thaw_levels", "frame_adjust")) as [string, number[]][],
     );
@@ -160,7 +183,7 @@ export function setCompat(name: string, withThugproNew = true): void {
         ]),
     );
     COMPAT.edits = Object.fromEntries(
-        ["node_edits", "node_flags", "removed", "added", "collision"].map((s) => [
+        ["node_edits", "node_flags", "removed", "added", "collision", "full_archive"].map((s) => [
             s,
             profile.section("thaw_levels", s),
         ]),
@@ -685,12 +708,13 @@ export function convertCol(
 ): thug2Col.ColFile {
     const objects: thug2Col.ColObject[] = [];
     const moved = shift.some((x) => x !== 0);
+    const faceKeep = COMPAT.faceHighBits ? 0xffff : FACE_KEEP; // (TP-53)
     for (const original of col.objects) {
         if (drop.has(original.checksum)) continue;
         const o = { ...original };
         const keep = keepTriggers(o.checksum);
         o.faces = o.faces.map(([flags, terrain, a, b, c]) => [
-            keep ? flags & FACE_KEEP : flags & FACE_KEEP & ~thug2Col.FACE_TRIGGER,
+            keep ? flags & faceKeep : flags & faceKeep & ~thug2Col.FACE_TRIGGER,
             terrain,
             a,
             b,
@@ -749,6 +773,21 @@ export const MULTIPLAYER_NAME = /^trg_(ctf_\w+|flag_(red|blue|green|yellow)(_bas
 // team flags: TRG_Flag_Red...) and its levels use (TRG_KOTH01..., TRG_Team_Restart): THAW prefixes them with the
 // zone (Z_JA_TRG_CTF_Blue). THUGPRO's toolchain strips the prefix from the same names (thaw_node_array_converter.py
 // fix_node_name - approach from Morten1337's thugpro_toolchain). In place; returns how many.
+// TP-50: THUGPRO's toolchain left some areas' game-mode names as THAW has them (Minneapolis'; Vans Park's crowns).
+export function keepsPrefix(zone: string, short: string): boolean {
+    const kinds = COMPAT.prefixKept.get(zone.toUpperCase());
+    if (kinds === undefined) return false;
+    const l = short.toLowerCase();
+    const kind = l.startsWith("trg_ctf_")
+        ? "ctf"
+        : l.startsWith("trg_flag_")
+          ? "flag"
+          : l.startsWith("trg_koth")
+            ? "koth"
+            : "team_restart";
+    return kinds.has(kind);
+}
+
 export function multiplayerNames(array: readonly QbValue[], zone: string, names: Map<number, string>): number {
     const prefix = `${zone.toLowerCase()}_`;
     let renamed = 0;
@@ -756,7 +795,11 @@ export function multiplayerNames(array: readonly QbValue[], zone: string, names:
         const name = node instanceof Struct ? node.get("Name") : undefined;
         if (!(node instanceof Struct) || !(name instanceof Name)) continue;
         const text = names.get(name.value) ?? "";
-        if (text.toLowerCase().startsWith(prefix) && MULTIPLAYER_NAME.test(text.slice(prefix.length))) {
+        if (
+            text.toLowerCase().startsWith(prefix) &&
+            MULTIPLAYER_NAME.test(text.slice(prefix.length)) &&
+            !keepsPrefix(zone, text.slice(prefix.length))
+        ) {
             const short = text.slice(prefix.length);
             if (!names.has(checksum(short))) names.set(checksum(short), short);
             node.set("Name", new Name(checksum(short)));
@@ -901,6 +944,7 @@ export interface NewNodes {
     triggerScripts: Map<string, string>; // node -> THUGPRO's script
     scripts: Map<number, Buffer>; // THUGPRO's scripts (ours of these names taken out)
     drivers: Set<number>; // THUGPRO's car scripts that drive
+    optionItemsNs?: string; // THUGPRO's host option list as the level's global (TPMATCH-THAW)
     setupNs: string; // the level's setup script (loading sounds, host options' default state), NeverScript
     frame: readonly number[]; // THUGPRO's frame shift (its nodes are moved back into THAW's)
 }
@@ -1190,6 +1234,19 @@ export function netOnlyRails(
     return [checksum(script), `script ${script} {\n    if InNetGame {\n${creates}\n    }\n}\n`];
 }
 
+// TP-52: a node of a class THUGPRO keeps whole (COMPAT.nodeClasses), as THUGPRO has it: THAW's keys, the lists'
+// TriggerScript taken off (THAW's script isn't in the level), the keys of `unset` taken off, and for the classes
+// `notMade` not created at the start (their THAW behaviour - sounds, cameras, navigation - isn't ported). Null: no such node.
+export function keptNode(node: Struct, names: ReadonlyMap<number, string>): Struct | null {
+    const cls = nodes.classOf(node, names);
+    if (!COMPAT.nodeClasses.keep.has(cls) || !(node.get("Name") instanceof Name)) return null;
+    const copy = new Struct(node.entries.map(([k, v]) => [k, v]));
+    copy.remove("TriggerScript");
+    for (const k of COMPAT.nodeClasses.unset.get(cls) ?? []) copy.remove(k);
+    if (COMPAT.nodeClasses.notMade.has(cls)) copy.removeFlag("CreatedAtStart");
+    return copy;
+}
+
 export function convertLevelNodes(
     files: ReadonlyMap<string, Buffer>,
     zone: string,
@@ -1289,6 +1346,14 @@ export function convertLevelNodes(
         for (const model of port.thawModels) made.thawModels.add(model);
         const m = made;
         array = array.map((n) => (n instanceof Struct ? (m.convert(n) ?? n) : n));
+        // TP-52: the classes nothing here makes, as THUGPRO's array has them
+        array = array.map((n) => {
+            if (!(n instanceof Struct) || gone.has(nameOf(n) ?? -1)) return n;
+            const kept = keptNode(n, names);
+            if (kept === null) return n;
+            m.ids.add(kept);
+            return kept;
+        });
         for (const node of array) {
             const script = node instanceof Struct ? node.get("TriggerScript") : undefined;
             if (
@@ -1423,7 +1488,8 @@ export function convertLevelNodes(
         animsText +
         spawnScripts +
         netRailsText +
-        (extra?.setupNs ?? "");
+        (extra?.setupNs ?? "") +
+        (extra?.optionItemsNs ?? "");
     if (breakingNames.size) {
         // The breakables' glass sound (THAW's MA_BreakGlass plays HitGlassPane2x; THUG2 has it too, loaded per level):
         // loaded by the level's LoadTerrain, which load_level runs while loading (the level-specific sounds script
@@ -1563,7 +1629,11 @@ function cmdConvert(args: Args): void {
         const files = zoneFiles(file);
         const name = levelName(zone, args.legacyNames);
         const levelDir = staging.freshLevelFolder(out, name);
-        const colIn = thaw.readCol(need(files, ".col"), `${zone}.col`);
+        // TP-54: THUGPRO's scene, textures and collision are THAW's full zone archive's, not the net archive's (the
+        // nodes AbsentInNetGames are left out of a network game by their flag)
+        const edits = editsFor(zone);
+        const base = edits?.fullArchive ? fullArchive(args.thaw, zone) : null;
+        const colIn = base?.col ?? thaw.readCol(need(files, ".col"), `${zone}.col`);
         const shift =
             args.frame === "thugpro"
                 ? frameShift(zone, zoneArray(files, zone, names), names)
@@ -1571,14 +1641,13 @@ function cmdConvert(args: Args): void {
         if (shift.some((x) => x !== 0)) {
             report.push(`${name}: moved by (${formatG(shift[0]!)}, ${formatG(shift[1]!)}, ${formatG(shift[2]!)})`);
         }
-        const geom = thaw.readGeom(need(files, ".geom"), `${zone}.geom`);
-        const textures: tex.TexFile = thaw.readTex(need(files, ".tex"), `${zone}.tex`);
+        const geom = base?.geom ?? thaw.readGeom(need(files, ".geom"), `${zone}.geom`);
+        const textures: tex.TexFile = base?.tex ?? thaw.readTex(need(files, ".tex"), `${zone}.tex`);
         // TP-5...TP-7: THUGPRO's moves of scene / collision pieces, the pieces it shows from THAW's full archive, the
         // collision it took out (thugpro_edits.ts; before converting: THAW's frame)
-        const edits = editsFor(zone);
         const editReport: string[] = [];
         if (edits !== null) {
-            const full = (): thugproEdits.FullArchive => fullArchive(args.thaw, zone);
+            const full = (): thugproEdits.FullArchive => base ?? fullArchive(args.thaw, zone);
             thugproEdits.applyGeometryEdits(edits, geom, colIn, textures, full, editReport);
         }
         // TPN-THAW-1 / TPN-THAW-2: THUGPRO's collision objects (new, reshaped) into THAW's collision, back in THAW's frame (so
@@ -1625,6 +1694,7 @@ function cmdConvert(args: Args): void {
                 scripts: resolved.scripts,
                 drivers: resolved.drivers,
                 setupNs: thugproNew.optionsSetupNs(setupName, resolved.options, setupCalls),
+                optionItemsNs: thugproNew.optionItemsNs(name, resolved.optionItems, resolved.names),
                 frame: tpFrame,
             };
         }

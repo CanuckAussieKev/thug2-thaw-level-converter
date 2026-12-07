@@ -141,6 +141,7 @@ export interface ThugproLevel {
     nodes: QbValue[]; // the node array, its compressed nodes expanded
     names: Map<number, string>; // the 0x2B names of its .qb files
     scripts: Map<number, { file: string; bytes: Buffer; q: qb.QbFile }>; // the level's scripts and THUGPRO's globals
+    optionItems: QbValue | null; // `<key>_option_items`: the host's level options (flag, toggle script, camera), by value
 }
 
 const findFile = (folder: string, name: string): string | null => {
@@ -168,6 +169,7 @@ export function loadThugproLevel(thugpro: string, key: string, globals = true): 
         nodes: [],
         names: new Map(),
         scripts: new Map(),
+        optionItems: null,
     };
     const scnPrx = findFile(pre, `${key}scn.prx`);
     if (scnPrx !== null) {
@@ -192,6 +194,9 @@ export function loadThugproLevel(thugpro: string, key: string, globals = true): 
             continue; // (a file our reader doesn't take: its scripts aren't offered)
         }
         for (const [k, v] of q.names) if (!out.names.has(k)) out.names.set(k, v);
+        for (const [gk, gv] of q.globals) {
+            if (gk.value === checksum(`${key}_option_items`)) out.optionItems = gv;
+        }
         for (const [k, bytes] of scriptSpans(data)) if (!out.scripts.has(k)) out.scripts.set(k, { file, bytes, q });
         if (file.toLowerCase() === `levels\\${key}\\${key}.qb`.toLowerCase()) out.nodes = expandedArray(q);
     }
@@ -296,6 +301,7 @@ export interface Resolved {
     scripts: Map<number, Buffer>; // THUGPRO's scripts to append
     replaced: Set<number>; // ours of these names taken out (`set` scripts)
     options: { script: string; on: boolean }[];
+    optionItems: QbValue | null; // THUGPRO's `<level>_option_items` (TPMATCH-THAW), the entries whose toggle scripts are brought
     drivers: Set<number>; // THUGPRO's scripts that drive a car (our port's cars drive when their script does)
     names: Map<number, string>;
     scene: thug2Scene.Scene | null;
@@ -314,6 +320,7 @@ export function resolve(zone: ZoneNew, level: ThugproLevel | null, where: string
         scripts: new Map(),
         replaced: new Set(),
         options: [],
+        optionItems: null,
         drivers: new Set(),
         names: new Map(),
         scene: level?.scene ?? null,
@@ -402,6 +409,16 @@ export function resolve(zone: ZoneNew, level: ThugproLevel | null, where: string
     }
     // a level option whose toggle script was skipped: not set
     out.options = out.options.filter((o) => out.scripts.has(nameValue(o.script)));
+    // the host's option list as THUGPRO has it (by reference: its text, flag, toggle scripts, camera), the entries
+    // whose toggle script is in the level
+    if (level?.optionItems != null && Array.isArray(level.optionItems)) {
+        const kept = level.optionItems.filter((item) => {
+            const ts = item instanceof Struct ? item.get("toggle_script") : undefined;
+            const on = ts instanceof Struct ? ts.get("on_script") : undefined;
+            return on instanceof Name && out.scripts.has(on.value);
+        });
+        if (kept.length) out.optionItems = kept;
+    }
     if (skipped.length) {
         out.report.push(
             `  thugpro_new: ${skipped.length} item(s) skipped (warning): ${skipped.slice(0, 6).join("; ")}${skipped.length > 6 ? "..." : ""}`,
@@ -578,6 +595,14 @@ export function nodeForThaw(node: Struct, frame: readonly number[]): Struct {
         );
     }
     return out;
+}
+
+// THUGPRO's `<level>_option_items` global as NeverScript text ("" without one).
+export function optionItemsNs(name: string, items: QbValue | null, names: ReadonlyMap<number, string>): string {
+    return items === null
+        ? ""
+        : `${name}_option_items = ${qb.toNs(items, names)}
+`;
 }
 
 // The setup script that puts THUGPRO's host options in their default state after loading (as its

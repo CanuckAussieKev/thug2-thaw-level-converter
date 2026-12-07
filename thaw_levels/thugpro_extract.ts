@@ -38,6 +38,7 @@ import {
     COMPAT,
     FACE_KEEP,
     findPath,
+    keepsPrefix,
     MULTIPLAYER_NAME,
     multiplayerNames,
     thugproFrame,
@@ -294,7 +295,9 @@ export function extractZone(zone: string, src: Sources): ZoneExtract {
     const low = zone.toLowerCase();
     const prefix = `${low}_`;
     const norm = (text: string): string =>
-        text.toLowerCase().startsWith(prefix) && MULTIPLAYER_NAME.test(text.slice(prefix.length))
+        text.toLowerCase().startsWith(prefix) &&
+        MULTIPLAYER_NAME.test(text.slice(prefix.length)) &&
+        !keepsPrefix(zone, text.slice(prefix.length))
             ? text.slice(prefix.length)
             : text;
     const out: ZoneExtract = {
@@ -594,21 +597,15 @@ export function extractZone(zone: string, src: Sources): ZoneExtract {
     for (const [old, now] of clusterTo) {
         const only = [...now][0]!;
         if (now.size !== 1 || only === old || only === "?") continue;
-        if (scriptRefs.has(nameValue(old))) {
-            out.notes.push(`cluster not renamed (THAW's scripts name it): ${old} -> ${only}`);
-            continue;
-        }
+        // (TPMATCH-THAW rule: THUGPRO's toolchain prefixes every cluster of DN / JA - and SZ's 13 - whether or not a
+        // THAW script names the same word: such a script names the object, not the cluster key)
         out.node_flags.clusters[old] = only;
     }
     for (const edit of pending) {
         const c = edit.set?.Cluster;
         const thawNode = thawBy.get(checksum(edit.node))!;
         const old = thawNode.get("Cluster");
-        if (
-            c !== undefined &&
-            old instanceof Name &&
-            (out.node_flags.clusters[text(old.value)] !== undefined || scriptRefs.has(old.value))
-        ) {
+        if (c !== undefined && old instanceof Name && out.node_flags.clusters[text(old.value)] !== undefined) {
             delete edit.set!.Cluster;
             if (!Object.keys(edit.set!).length) delete edit.set;
         }
