@@ -1262,6 +1262,17 @@ export function keptNode(node: Struct, names: ReadonlyMap<number, string>): Stru
     return copy;
 }
 
+// The level's goals_script (THUGPRO's `<level>_Goals`, its multiplayer part): a multiplayer game's modes get their goals; THAW's
+// own goals (its goal manager's AddGoal_* and the classic mode's) stay out (round TPPASS2).
+export const goalsName = (name: string): string => `${name}_Goals`;
+export const goalsScriptNs = (name: string): string =>
+    `script ${goalsName(name)} {
+    if InMultiplayerGame {
+        add_multiplayer_mode_goals
+    }
+}
+`;
+
 export function convertLevelNodes(
     files: ReadonlyMap<string, Buffer>,
     zone: string,
@@ -1504,7 +1515,8 @@ export function convertLevelNodes(
         spawnScripts +
         netRailsText +
         (extra?.setupNs ?? "") +
-        (extra?.optionItemsNs ?? "");
+        (extra?.optionItemsNs ?? "") +
+        (port !== null ? goalsScriptNs(name) : "");
     if (breakingNames.size) {
         // The breakables' glass sound (THAW's MA_BreakGlass plays HitGlassPane2x; THUG2 has it too, loaded per level):
         // loaded by the level's LoadTerrain, which load_level runs while loading (the level-specific sounds script
@@ -1813,6 +1825,7 @@ function cmdConvert(args: Args): void {
             lighting: {},
             // (TPN-THAW-5: the loading sounds and host options' default state, run by load_level / reset_level)
             ...(extra?.setupNs ? { setup_script: setupName } : {}),
+            ...(port !== null ? { goals_script: goalsName(name) } : {}),
         });
     }
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
