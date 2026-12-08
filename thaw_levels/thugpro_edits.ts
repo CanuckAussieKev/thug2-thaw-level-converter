@@ -83,7 +83,7 @@ export interface ZoneEdits {
     clusters: Record<string, string>; // TP-6: clusters THUGPRO renamed on every node (THAW's -> THUGPRO's)
     imported: string[]; // TP-6: sectors / collision objects brought from THAW's full archive
     fullArchive: boolean; // TP-54: every sector / collision object the full archive has and the net archive hasn't
-    sfxCollision: boolean; // TP-70: the full archive's _sfx sub-zone's collision objects (no faces) after the zone's
+    sfxCollision: boolean; // TP-72: the full archive's _sfx sub-zone's collision objects (no faces) after the zone's
     removedNodes: string[];
     removedCollision: string[];
     removedSectors: string[];

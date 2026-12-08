@@ -112,7 +112,7 @@ export const COMPAT = {
     thugproNew: {} as Record<string, thugproNew.ZoneNew>,
     // TP-40: THUGPRO's node flag values where they differ from THAW's non-story ones, per zone (zoneNodeFlags)
     nodeFlagValues: new Map<string, Map<number, NodeFlagValue>>(),
-    // TP-70: THUGPRO's goal scripts (thug2-thugpro-compat/thugpro_goals.ts); the install, once cmdConvert opened it
+    // TP-73: THUGPRO's goal scripts (thug2-thugpro-compat/thugpro_goals.ts); the install, once cmdConvert opened it
     goals: { enabled: false, engineOnly: new Set<number>() } as thugproGoals.GoalSettings,
     goalsInstall: null as thugproGoals.ThugproScripts | null,
 };
@@ -416,7 +416,7 @@ export function zoneFiles(file: string): Map<string, Buffer> {
 }
 
 // TP-6: THAW's full zone archive (<zone>.pak.wpc, with the story's pieces; without its _sfx sub-zone), for the pieces
-// THUGPRO shows in network games that the net archive hasn't. `sfx` (TP-70): the _sfx sub-zone's collision objects -
+// THUGPRO shows in network games that the net archive hasn't. `sfx` (TP-72): the _sfx sub-zone's collision objects -
 // its sound emitters' and trigger boxes', every one without faces - appended to the zone's, as THUGPRO's collision of
 // six areas has them (Z_BH 54, Z_HO 36, Z_SV2 69, Z_SR 22, Z_DT 40, Z_MA 55: all of them, after the zone's own).
 export function fullArchive(thawFolder: string, zone: string, sfx = false): thugproEdits.FullArchive {
@@ -1034,7 +1034,7 @@ export function addNewNodes(
     return out;
 }
 
-// The nodes THUGPRO's scripts address as `name=X` (TP-70: Create / Kill of a ped or car the host's options switch).
+// The nodes THUGPRO's scripts address as `name=X` (TP-71: Create / Kill of a ped or car the host's options switch).
 export function namedByScripts(scripts: ReadonlyMap<number, Buffer>): Set<number> {
     const nameKey = checksum("Name");
     const out = new Set<number>();
@@ -1098,7 +1098,7 @@ export interface LevelNodes {
     scripts: Map<number, Buffer>;
     local: Set<number>;
     objectsGone: Set<number>;
-    goalsScript: string | null; // the level's goals_script (with a Port): THUGPRO's (TP-70) or ours, goalsName
+    goalsScript: string | null; // the level's goals_script (with a Port): THUGPRO's (TP-73) or ours, goalsName
 }
 
 // The node array: kept nodes and kill zones (THUG2's SK3_KillSkater, each naming a restart) as <name>.qb; with a
@@ -1508,7 +1508,7 @@ export function convertLevelNodes(
             if (t instanceof Name && bad.has(t.value) && !ours.has(t.value)) n.remove("TriggerScript");
         }
     }
-    // TP-70: THUGPRO's goal scripts - its goals_script, the level scripts it reaches that ours hasn't, THUGPRO's global
+    // TP-73: THUGPRO's goal scripts - its goals_script, the level scripts it reaches that ours hasn't, THUGPRO's global
     // ones / values they need (thug2-thugpro-compat/thugpro_goals.ts); THUGPRO's install not there: ours, goalsScriptNs
     let goals: thugproGoals.GoalScripts | null = null;
     if (port !== null && COMPAT.goalsInstall !== null) {
@@ -1709,7 +1709,7 @@ function cmdConvert(args: Args): void {
     const manifest: { levels: Record<string, unknown>[] } = { levels: [] };
     const report: string[] = [];
     const port = args.static ? null : new Port(args, names);
-    // TP-70: THUGPRO's goal scripts, read from its install (none there: our goals_script, goalsScriptNs)
+    // TP-73: THUGPRO's goal scripts, read from its install (none there: our goals_script, goalsScriptNs)
     COMPAT.goalsInstall = port !== null && COMPAT.goals.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
     const sky = convertSky(args, out, report);
     // PC-THAW-14: THAW's own models the register lists (with --static no objects are made: none)

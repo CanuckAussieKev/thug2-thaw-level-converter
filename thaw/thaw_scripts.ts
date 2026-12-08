@@ -480,7 +480,7 @@ export class PortedNodes {
     readonly local = new Set<number>(); // the LevelObjects' names: their sectors and collision in their own space
     readonly objectContexts = new Map<number, ObjectContext>(); // the made objects scripts may address (`name:member`)
     readonly gone = new Set<number>(); // LevelObjects not made (no sector): their collision left out too
-    // TP-70: the goal pieces THUGPRO's goal scripts name (its goals create them by name: the goal's pro, the SKATE /
+    // TP-73: the goal pieces THUGPRO's goal scripts name (its goals create them by name: the goal's pro, the SKATE /
     // COMBO letters)
     goalNodes: ReadonlySet<number> = new Set();
     readonly counts = new Map<string, number>();
@@ -488,7 +488,7 @@ export class PortedNodes {
     readonly pedPaths = new Set<number>();
     // TPN-THAW-4: THUGPRO's car scripts (not THAW's, so not in scriptQbs) that drive the car along its path
     readonly drivers = new Set<number>();
-    // TP-70: nodes a THUGPRO script brings creates / kills by name (`Create name=X`): a ped or car not there at the
+    // TP-71: nodes a THUGPRO script brings creates / kills by name (`Create name=X`): a ped or car not there at the
     // start is kept (made without CreatedAtStart), so the host's option toggles have the node to create
     readonly keepNamed = new Set<number>();
     // PC-THAW-14: the models (lower case, as nodes name them) converted from THAW's own data\models
@@ -634,7 +634,7 @@ export class PortedNodes {
                 typeof model === "string" &&
                 (this.assets === null || this.assets.modelExists(model))
             ) {
-                // (TP-70: a pick-up of THUGPRO's goals - THUG2 has its model, the SKATE / COMBO letters; the goal
+                // (TP-73: a pick-up of THUGPRO's goals - THUG2 has its model, the SKATE / COMBO letters; the goal
                 // makes it by name)
                 this.count("goal objects (THUGPRO's goals)");
                 const type = node.get("Type") ?? node.get("type");
@@ -813,7 +813,8 @@ export class PortedNodes {
             [key(n, "TriggerScript"), key(n, walking ? PED_WALK : PED_STAND)],
         ];
         if (links) entries.push([key(n, "Links"), links]);
-        // (TP-71: one kept for a host option's toggle is absent in a network game as THAW's node says, as a kept car is)
+        // (TP-71 / TP-73: one kept for a host option's toggle or a goal is absent in a network game as THAW's node says, as
+        // a kept car is)
         if (!atStart) entries.push(...this.flags(node, "AbsentInNetGames"));
         this.count(walking ? "walking peds" : "standing peds");
         return this.made(entries);
@@ -827,9 +828,8 @@ export class PortedNodes {
             // ped of THUG2's)
             this.count("goal peds (THUGPRO's goals)");
             const profile = profileFor([this.text(node.get("profile")), this.text(node.get("Type"))], this.assets);
-            const ped = this.ped(node, profile, false, null, false);
-            ped.entries.push(...this.flags(node, "AbsentInNetGames")); // (as THAW and THUGPRO have it)
-            return ped;
+            // (THAW's AbsentInNetGames kept, as THUGPRO has it: ped() gives every ped not there at the start THAW's flag)
+            return this.ped(node, profile, false, null, false);
         }
         if (later && !(name instanceof Name && this.keepNamed.has(name.value)))
             return this.leftOut("goal / story / animal peds left out");
