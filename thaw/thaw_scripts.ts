@@ -788,6 +788,8 @@ export class PortedNodes {
             [key(n, "TriggerScript"), key(n, walking ? PED_WALK : PED_STAND)],
         ];
         if (links) entries.push([key(n, "Links"), links]);
+        // (TP-71: one kept for a host option's toggle is absent in a network game as THAW's node says, as a kept car is)
+        if (!atStart) entries.push(...this.flags(node, "AbsentInNetGames"));
         this.count(walking ? "walking peds" : "standing peds");
         return this.made(entries);
     }
