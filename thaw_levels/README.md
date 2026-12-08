@@ -62,7 +62,10 @@ header is off) and scenes (read and converted).
   (chapter_info.qb's `game_progress_set_non_story_mode_nodeflags`, read from qb.pak) get CreatedAtStart; the others stay
   not made, as in THAW (Skate Ranch: every piece built, its `_DEF` stand-ins gone).
 - Nodes: restarts, rails, level geometry (LevelObjects as static geometry), KOTH crowns; kill zones (a trigger script
-  calling a "killskater" script) become THUG2's SK3_KillSkater naming the nearest restart.
+  calling a "killskater" script) become THUG2's SK3_KillSkater with the restart THAW's kill names; naming none, the
+  one the trigger node links is KillSkater's own choice (no nodename), the nearest restart only when it links none. A
+  kill on one side of a condition (the other side doing something else - Hollywood's HO_Killskater_TowerTeleport) or
+  beside other work (Create / Kill / a goal lost) is no kill zone: the script is ported as it is.
 - Areas with a `<zone>_Zone_Origin` node are moved by minus its position (all axes, in sixteenths), as THUGPRO's
   toolchain does, so that skater positions agree online (Vans Park excepted: THUGPRO left it in THAW's frame).
   `--frame recentre` gives the older frame (areas reaching past `--recentre` moved to the origin, x / z);

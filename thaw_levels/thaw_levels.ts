@@ -1352,12 +1352,14 @@ export function convertLevelNodes(
         const lod = node instanceof Struct ? node.get("LOD_Name") : undefined;
         if (lod instanceof Name) lods.add(lod.value);
     }
-    const restarts = new Set<number>();
+    // (the nodes a kill may name: any of the level's - addKillRestarts drops a name the converted level hasn't; round
+    // TPRULES)
+    const targets = new Set<number>();
     for (const n of array) {
         const v = nameOf(n);
-        if (v !== null && nodes.classOf(n as Struct, names) === "restart") restarts.add(v);
+        if (v !== null) targets.add(v);
     }
-    let kills = nodes.killCommands(scriptQbs, restarts, names);
+    let kills = nodes.killCommands(scriptQbs, targets, names);
     const drawn = sectors.size ? new Set([...sectors].filter((s) => !lods.has(s) && !drop.has(s))) : null;
     // The breakables (PC-THAW-4 breakable_faces: their trigger scripts THAW's, translated by thaw_scripts - --static:
     // THUG2's own shatter instead, as kill scripts are; their faces stay THAW's: convertCol)
@@ -1717,6 +1719,8 @@ function cmdConvert(args: Args): void {
     // TP-73: THUGPRO's goal scripts, read from its install (none there: our goals_script, goalsScriptNs)
     COMPAT.goalsInstall = port !== null && COMPAT.goals.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
     // TP-76: THUGPRO's kill zones, read from its install (none there: ours as they are)
+    // (the THUG2 sounds a kill's DeathSound may name - nodes.thug2Sound; round TPRULES)
+    nodes.useThug2Sounds(args.thug2);
     thugproKills.useInstall(COMPAT.killZones ? (COMPAT.goalsInstall ?? thugproGoals.openThugpro(args.thugpro)) : null);
     const sky = convertSky(args, out, report);
     // PC-THAW-14: THAW's own models the register lists (with --static no objects are made: none)
