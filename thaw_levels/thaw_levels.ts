@@ -1721,6 +1721,7 @@ function cmdConvert(args: Args): void {
     // TP-76: THUGPRO's kill zones, read from its install (none there: ours as they are)
     // (the THUG2 sounds a kill's DeathSound may name - nodes.thug2Sound; round TPRULES)
     nodes.useThug2Sounds(args.thug2);
+    thugproKills.useThug2(port?.thug2 ?? null); // (the scripts THUGPRO's kill-free trigger scripts call that THUG2 has)
     thugproKills.useInstall(COMPAT.killZones ? (COMPAT.goalsInstall ?? thugproGoals.openThugpro(args.thugpro)) : null);
     const sky = convertSky(args, out, report);
     // PC-THAW-14: THAW's own models the register lists (with --static no objects are made: none)
