@@ -38,6 +38,7 @@ import { titleCase, valueText } from "thug2-level-converter-core/lib/text.ts";
 import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
+import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import { applyNodeFlags, nodeFlagScript } from "../thaw/node_flags.ts";
 import * as thaw from "../thaw/thaw.ts";
 import * as thawScripts from "../thaw/thaw_scripts.ts";
@@ -115,6 +116,7 @@ export const COMPAT = {
     // TP-73: THUGPRO's goal scripts (thug2-thugpro-compat/thugpro_goals.ts); the install, once cmdConvert opened it
     goals: { enabled: false, engineOnly: new Set<number>() } as thugproGoals.GoalSettings,
     goalsInstall: null as thugproGoals.ThugproScripts | null,
+    killZones: false, // (TP-76: THUGPRO's kill zones - thug2-thugpro-compat/thugpro_kills.ts)
 };
 
 // TP-40 (thaw_levels.json `node_flag_values`): one flag's value in THUGPRO's table and in THAW's non-story state.
@@ -159,6 +161,7 @@ export function setCompat(name: string, withThugproNew = true): void {
     COMPAT.thugproNew = withThugproNew ? thugproNew.fromEntries(compat.thugproNew(profile, "thaw_levels")) : {};
     COMPAT.levelNames = new Map(Object.entries(profile.section("thaw_levels", "level_names")) as [string, string][]);
     COMPAT.goals = thugproGoals.goalSettings(profile.file("thaw_levels"));
+    COMPAT.killZones = thugproKills.killSettings(profile.file("thaw_levels")).enabled;
     COMPAT.frameKept = new Set(
         ((profile.section("thaw_levels", "frame_kept") as { zones?: string[] }).zones ?? []) as string[],
     );
@@ -1441,6 +1444,8 @@ export function convertLevelNodes(
     const spawnScripts = applySpawns(zone, name, converted, names, report);
     if (shift.some((x) => x !== 0)) movePositions(converted, shift);
     kills = nodes.addKillRestarts(converted, kills, names);
+    // TP-76: the kill zones as THUGPRO's (thug2-thugpro-compat/thugpro_kills.ts; its install set by the command)
+    kills = thugproKills.killZones(name, kills, converted, names, report);
     // PC-THAW-15: TP-8's static ferris-car rails only in network games (THAW's own cars and rails move offline)
     const [netRailsScript, netRailsText] = portChange("net_only_rails")
         ? netOnlyRails(zone, converted, names, report)
@@ -1711,6 +1716,8 @@ function cmdConvert(args: Args): void {
     const port = args.static ? null : new Port(args, names);
     // TP-73: THUGPRO's goal scripts, read from its install (none there: our goals_script, goalsScriptNs)
     COMPAT.goalsInstall = port !== null && COMPAT.goals.enabled ? thugproGoals.openThugpro(args.thugpro) : null;
+    // TP-76: THUGPRO's kill zones, read from its install (none there: ours as they are)
+    thugproKills.useInstall(COMPAT.killZones ? (COMPAT.goalsInstall ?? thugproGoals.openThugpro(args.thugpro)) : null);
     const sky = convertSky(args, out, report);
     // PC-THAW-14: THAW's own models the register lists (with --static no objects are made: none)
     if (port !== null)
