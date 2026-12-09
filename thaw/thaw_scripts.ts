@@ -787,16 +787,11 @@ export class PortedNodes {
         if (!this.sectors.has(name)) this.count("collision-only objects");
         const entries: Entry[] = [];
         const collisionMode = checksum("CollisionMode");
-        const soundType = checksum("SoundType");
         for (const [k, value] of node.entries) {
             if (k === null) {
                 if (value instanceof Name && OBJECT_FLAGS.has(value.value)) entries.push([k, value]);
             } else if (OBJECT_KEYS.has(k.value)) {
                 if (k.value === collisionMode && !this.colObjects.has(name)) continue;
-                entries.push([k, value]);
-            } else if (k.value === soundType && value instanceof Name && this.assets?.soundTypes.has(value.value)) {
-                // (SoundType: only a type THUG2's RigidBodySounds table has - set_sounds goes through null on any other;
-                // THAW's own types - BeerBottle, TV, Laptop... - are left out: THUGPRO names THUG2's for them)
                 entries.push([k, value]);
             }
         }

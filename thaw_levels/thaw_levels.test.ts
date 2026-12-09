@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
 import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import type * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import type * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
@@ -578,33 +577,4 @@ test("a skating ped keeps its path's PedType=Skate and trick keys; a walking ped
     // a walker's path: Walk, no trick keys
     assert.equal((walk.get("PedType") as Name).value, checksum("Walk"));
     assert.equal(walk.get("SkateAction"), undefined);
-});
-
-test("a LevelObject's SoundType is kept only for a type THUG2's RigidBodySounds table has (round FIX2 R7)", () => {
-    // Read by hand: THAW's z_sz bouncy chairs {SoundType=metalchair} (also in THUGPRO's array: MetalChair is in THUG2's
-    // rigidbodysounds.qb, 134 types, key checksum case-insensitive) and Skate Ranch's {SoundType=BeerBottle, Laptop, TV...}
-    // (not in THUG2's table: set_sounds, rigidbody_component.cpp:296, reads the missing entry through null).
-    const names = new Map<number, string>();
-    const nm = (t: string): Name => {
-        names.set(checksum(t), t);
-        return new Name(checksum(t));
-    };
-    const object = (name: string, soundType: string): Struct =>
-        new Struct([
-            [nm("Name"), nm(name)],
-            [nm("Class"), nm("LevelObject")],
-            [nm("Pos"), new Vector("vector", [1, 2, 3])],
-            [nm("SoundType"), nm(soundType)],
-            [null, nm("bouncy")],
-        ]);
-    const chair = object("CHAIR", "metalchair");
-    const bottle = object("BOTTLE", "BeerBottle");
-    const sectors = new Set([checksum("CHAIR"), checksum("BOTTLE")]);
-    const assets = { soundTypes: new Set([checksum("MetalChair")]) } as unknown as pedsCars.Thug2Assets;
-    const made = new PortedNodes([chair, bottle], names, sectors, new Set(), [], {} as scriptPort.Thug2, assets);
-    assert.equal((made.levelObject(chair).get("SoundType") as Name).value, checksum("metalchair"));
-    assert.equal(made.levelObject(bottle).get("SoundType"), undefined);
-    // no THUG2 table known: left out
-    const none = new PortedNodes([chair], names, sectors, new Set(), [], {} as scriptPort.Thug2, null);
-    assert.equal(none.levelObject(chair).get("SoundType"), undefined);
 });
