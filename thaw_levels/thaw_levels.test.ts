@@ -4,13 +4,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checksum, Name, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
+import type * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import type * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
 import { formatG } from "thug2-level-converter-core/lib/numbers.ts";
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
 import { splitLines, splitWords, titleCase } from "thug2-level-converter-core/lib/text.ts";
 import { inlineStruct, statements, tokens } from "../thaw/thaw.ts";
-import { RAIL_SCRIPTS, scriptToks } from "../thaw/thaw_scripts.ts";
+import { PortedNodes, RAIL_SCRIPTS, scriptToks } from "../thaw/thaw_scripts.ts";
 import {
     applyNodeFlags,
     applySpawns,
@@ -418,4 +419,45 @@ test("TP-9 network split: THUGPRO's non-collidable edits only in the network col
     setCompat("none");
     assert.equal(COMPAT.netOnlySet, 0);
     setCompat("thugpro");
+});
+
+test("LevelObjects with collision and no scene sector kept; without either left out (round FIX B4)", () => {
+    // Read by hand: THAW's data\worlds\worldzones\Z_HO\z_ho_net.pak.wpc, z_ho.qb node 3050 Z_HO_CranePhase1_Collision
+    // {Class LevelObject, Type Normal, CreatedAtStart, CollisionMode Geometry, SuspendDistance 0, lod_dist1 400,
+    // lod_dist2 500}; Z_HO.col object 687 of that checksum: 8 vertices, 6 faces of flags 0x1000; the zone's scene has no
+    // sector of that name (THUGPRO's z_ho scene neither). THUG2 makes a sector for such a collision object.
+    const names = new Map<number, string>();
+    for (const t of [
+        "Name",
+        "Class",
+        "Pos",
+        "Type",
+        "CollisionMode",
+        "CreatedAtStart",
+        "LevelObject",
+        "Normal",
+        "Geometry",
+    ])
+        names.set(checksum(t), t);
+    const object = (name: string) =>
+        new Struct([
+            [new Name(checksum("Name")), new Name(checksum(name))],
+            [new Name(checksum("Pos")), new Vector("vector", [-1513.6738, 153.29243, -1141.6329])],
+            [new Name(checksum("Class")), new Name(checksum("LevelObject"))],
+            [new Name(checksum("Type")), new Name(checksum("Normal"))],
+            [null, new Name(checksum("CreatedAtStart"))],
+            [new Name(checksum("CollisionMode")), new Name(checksum("Geometry"))],
+        ]);
+    const crane = object("Z_HO_CranePhase1_Collision");
+    const prop = object("Z_HO_Story_Prop");
+    const crane1 = checksum("Z_HO_CranePhase1_Collision");
+    const made = new PortedNodes([crane, prop], names, new Set(), new Set([crane1]), [], {} as scriptPort.Thug2, null);
+    made.sectorless.add(crane1);
+    const kept = made.levelObject(crane);
+    assert.equal(kept.get("Class") instanceof Name && (kept.get("Class") as Name).value, checksum("LevelObject"));
+    assert.equal((kept.get("CollisionMode") as Name).value, checksum("Geometry"));
+    assert.ok(kept.hasFlag("CreatedAtStart"));
+    assert.ok(made.local.has(crane1) && !made.gone.has(crane1));
+    made.levelObject(prop); // (no sector, no collision: left out as before)
+    assert.ok(made.gone.has(checksum("Z_HO_Story_Prop")));
 });

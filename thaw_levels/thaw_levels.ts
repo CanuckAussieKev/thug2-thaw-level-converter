@@ -1335,6 +1335,7 @@ export function convertLevelNodes(
     colObjects: ReadonlySet<number> = new Set(),
     extra: NewNodes | null = null,
     nodeFlags: ReadonlyMap<number, boolean> = new Map(),
+    sectorless: ReadonlySet<number> = new Set(),
 ): LevelNodes {
     const low = zone.toLowerCase();
     const data = files.get(`${low}.qb`);
@@ -1420,6 +1421,7 @@ export function convertLevelNodes(
             port.particles,
             shift,
         );
+        for (const c of sectorless) made.sectorless.add(c);
         for (const d of extra?.drivers ?? []) made.drivers.add(d);
         for (const k of namedByScripts(extra?.scripts ?? new Map())) made.keepNamed.add(k);
         // (TP-73: the goal pieces THUGPRO's goal scripts name - pros, letters)
@@ -1832,6 +1834,12 @@ function cmdConvert(args: Args): void {
                 frame: tpFrame,
             };
         }
+        // (the collision objects with faces THAW's scene has no sector for at all - PortedNodes.sectorless, round FIX B4;
+        // not the empty ones - Sm's roller coaster dummies: no faces, nothing to keep them for)
+        const geomSectors = new Set(geom.sectors.map((s) => s.checksum));
+        const sectorless = new Set(
+            colIn.objects.filter((o) => o.faces.length && !geomSectors.has(o.checksum)).map((o) => o.checksum),
+        );
         const level = convertLevelNodes(
             files,
             zone,
@@ -1847,6 +1855,7 @@ function cmdConvert(args: Args): void {
             new Set(colIn.objects.map((o) => o.checksum)),
             extra,
             nodeFlags,
+            sectorless,
         );
         const warnings: string[] = [];
         const scene = convertScene(
@@ -1867,7 +1876,8 @@ function cmdConvert(args: Args): void {
             if (merged) nodeReport.push(`  thugpro_new: ${merged}`);
         }
         const sceneSectors = new Set(scene.sectors.map((s) => s.checksum));
-        const missing = [...level.local].filter((c) => !sceneSectors.has(c));
+        // (a collision-only LevelObject has the sector THUG2 makes for its collision object - round FIX B4)
+        const missing = [...level.local].filter((c) => !sceneSectors.has(c) && !sectorless.has(c));
         if (missing.length) {
             throw new FormatError(
                 `${zone}: LevelObjects without a sector: ${missing

@@ -498,6 +498,12 @@ export class PortedNodes {
     // PC-THAW-14: the models (lower case, as nodes name them) converted from THAW's own data\models
     // (thaw_levels.convertThawModel): their Vehicles keep THAW's model and its rails
     readonly thawModels = new Set<string>();
+    // The collision objects (with faces) the source's scene has no sector for at all: a LevelObject of such a name is kept, its
+    // collision alone (THUG2 makes a sector for each collision object that has none - engine_scene_sectors.cpp
+    // add_collision_data - and a LevelObject's collision is its sector's, found by name: collision_component.cpp
+    // 0x0041C7B0). THAW's Ho crane boxes Z_HO_CranePhase1/2/3_Collision - invisible, Phase1 made at start - were left
+    // out as objects without a sector (round FIX B4). Empty unless the caller fills it (THAW's levels do).
+    readonly sectorless = new Set<number>();
     private indices: Map<QbValue, number> | null = null;
 
     constructor(
@@ -745,11 +751,12 @@ export class PortedNodes {
 
     levelObject(node: Struct): Struct {
         const name = (node.get("Name") as Name).value;
-        if (!this.sectors.has(name)) {
+        if (!this.sectors.has(name) && !this.sectorless.has(name)) {
             // (THAW's bouncy props of the story's scene: not in the net scene)
             this.gone.add(name);
             return this.leftOut("moving objects without a sector left out");
         }
+        if (!this.sectors.has(name)) this.count("collision-only objects");
         const entries: Entry[] = [];
         const collisionMode = checksum("CollisionMode");
         for (const [k, value] of node.entries) {
