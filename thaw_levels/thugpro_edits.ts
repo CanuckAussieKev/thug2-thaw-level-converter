@@ -374,15 +374,14 @@ export function applyNodeEdits(
     // TP-5 renames first (the other edits name the nodes by THUGPRO's names)
     for (const r of edits.renamed) find(r.node, "TP-5 rename").set("Name", key(r.to));
     reindex();
+    // (TP-5's Links are set once TP-8's nodes are in: a THAW node THUGPRO links to one of its added nodes - Kyoto's
+    // Z_JA_TRG_783 -> TRG_TP_DDR_RAIL_1 - lost its link when they were set before, round FIX B5)
+    const relinked: [Struct, readonly string[]][] = [];
     for (const m of edits.moved) {
         const n = find(m.node, "TP-5");
         if (m.pos !== undefined) n.set("Pos", new Vector("vector", m.pos)); // (THAW's nodes have Pos)
         if (m.angles !== undefined) n.set("Angles", new Vector("vector", m.angles));
-        if (m.links !== undefined) {
-            const l = linksOf(m.links);
-            if (l.length) n.set("Links", l);
-            else n.remove("Links");
-        }
+        if (m.links !== undefined) relinked.push([n, m.links]);
     }
     // TP-6: clusters renamed on all their nodes, then each node's flags and keys
     const clusters = new Map(Object.entries(edits.clusters).map(([a, b]) => [nameValue(a), b] as const));
@@ -425,6 +424,13 @@ export function applyNodeEdits(
     for (const [s, links] of added) {
         const l = linksOf(links);
         if (l.length) s.set("Links", l);
+    }
+    for (const [n, links] of relinked) {
+        const missing = links.filter((t) => !index.has(nameValue(t)));
+        if (missing.length) throw new FormatError(`TP-5: no node ${missing.join(", ")} in the level (Links)`);
+        const l = linksOf(links);
+        if (l.length) n.set("Links", l);
+        else n.remove("Links");
     }
     if (!names.has(checksum("Links"))) names.set(checksum("Links"), "Links");
     const counts = [

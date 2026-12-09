@@ -641,6 +641,14 @@ export function extractZone(zone: string, src: Sources): ZoneExtract {
         }
         out.node_edits.renamed.push({ node: text(hit), to: text(k) });
         count("renamed");
+        // (a renamed node's Links as THUGPRO has them, under its new name - the TP-5 loop above sees only the nodes of
+        // one name: Santa Cruz's bastardrail1 -> Z_SZ_TRG_2215 was missed, round FIX B5)
+        const lo = linkNames(thawBy.get(hit)!, thawIndexName);
+        const lt = linkNames(t, tpIndexName);
+        if ((lo ?? []).join(",").toLowerCase() !== (lt ?? []).join(",").toLowerCase() && !(lt ?? []).includes("?")) {
+            out.node_edits.moved.push({ node: text(k), links: lt ?? [] });
+            count("moved");
+        }
     }
     for (const k of thawOnly) {
         if (renamedFrom.has(k)) continue;

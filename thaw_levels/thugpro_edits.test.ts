@@ -116,6 +116,28 @@ test("applyNodeEdits: renames, moves, flags and keys, removals in place, additio
     assert.throws(() => applyNodeEdits({ ...emptyEdits(), removedNodes: ["X"] }, array, n, []));
 });
 
+test("applyNodeEdits: TP-5 Links to a node TP-8 adds are kept; a TP-5 link to no node is an error (round FIX B5)", () => {
+    // Read by hand: THUGPRO's kyoto (THUG Pro data\pre\kyoto_scripts.prx, levels\kyoto\kyoto.qb) has Z_JA_TRG_783 with
+    // Links=[4268], its node 4268 TRG_TP_DDR_RAIL_1 (a RailNode THUGPRO added: TP-8); the profile's TP-5 entry for
+    // Z_JA_TRG_783 is links ["TRG_TP_DDR_RAIL_1"]. Set before TP-8's nodes were in, the link was dropped (ours had none).
+    const n = names();
+    const array: QbValue[] = [node("Z_JA_TRG_783"), node("Z_JA_TRG_784")];
+    const edits = emptyEdits();
+    edits.moved.push({ node: "Z_JA_TRG_783", pos: [6237.7935, 54, -8173.6821], links: ["TRG_TP_DDR_RAIL_1"] });
+    edits.added.push({
+        entries: [
+            ["Name", { n: "TRG_TP_DDR_RAIL_1" }],
+            ["Class", { n: "RailNode" }],
+        ],
+    });
+    const out = applyNodeEdits(edits, array, n, []) as Struct[];
+    assert.equal(nameOf(out[2]), checksum("TRG_TP_DDR_RAIL_1"));
+    assert.deepEqual(out[0]!.get("Links"), [2]);
+    const wrong = emptyEdits();
+    wrong.moved.push({ node: "Z_JA_TRG_783", links: ["Nowhere"] });
+    assert.throws(() => applyNodeEdits(wrong, [node("Z_JA_TRG_783")], n, []), /TP-5: no node Nowhere/);
+});
+
 test("applyFaceEdits sets / clears flags and terrain, refuses another face count", () => {
     const o: thug2Col.ColObject = {
         checksum: checksum("Wall"),
