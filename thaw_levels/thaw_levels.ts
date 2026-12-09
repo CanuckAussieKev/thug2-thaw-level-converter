@@ -1507,6 +1507,7 @@ export function convertLevelNodes(
                 "LoadTerrain",
                 thawScripts.PED_WALK,
                 thawScripts.PED_STAND,
+                thawScripts.PED_SKATE,
                 thawScripts.CAR_DRIVE,
                 thawScripts.RAIL_ACCELERATE,
             ].map(checksum),

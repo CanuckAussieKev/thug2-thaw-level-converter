@@ -3,15 +3,16 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksum, Name, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
+import type * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
+import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import type * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import type * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
-import { formatG } from "thug2-level-converter-core/lib/numbers.ts";
+import { Float, formatG } from "thug2-level-converter-core/lib/numbers.ts";
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
 import { splitLines, splitWords, titleCase } from "thug2-level-converter-core/lib/text.ts";
 import { inlineStruct, statements, tokens } from "../thaw/thaw.ts";
-import { PortedNodes, RAIL_SCRIPTS, scriptToks } from "../thaw/thaw_scripts.ts";
+import { PED_SKATE, PortedNodes, RAIL_SCRIPTS, scriptToks } from "../thaw/thaw_scripts.ts";
 import {
     applyNodeFlags,
     applySpawns,
@@ -494,4 +495,116 @@ test("TP-52 (round FIX2): a kept LevelLight keeps its ExcludeGeometry, reduced t
     // no scene known: the list as it is; the source node is not changed
     assert.equal((keptNode(input, names)!.get("ExcludeGeometry") as Name[]).length, 3);
     assert.equal((input.get("ExcludeGeometry") as Name[]).length, 3);
+});
+
+test("a skating ped keeps its path's PedType=Skate and trick keys; a walking ped's path stays Walk (round FIX2 R6)", () => {
+    // Read by hand: THUGPRO's Z_JA node TRG_PED_Skater01 {Class Pedestrian, PedAI_Type skater, profile Ped_Skateboard_a,
+    // Links [Z_JA_TRG_SkaterPath_Waypoint02]} and the waypoints of its path, e.g. Waypoint14 {Type PedAI, PedType Skate,
+    // priority Normal, ContinueWeight 1, SkateAction continue, flags CreatedAtStart + continue} (27 of 27 are PedType Skate).
+    const names = new Map<number, string>();
+    const nm = (t: string): Name => {
+        names.set(checksum(t), t);
+        return new Name(checksum(t));
+    };
+    type E = [string | null, QbValue];
+    const node = (entries: E[]): Struct =>
+        new Struct(entries.map(([k, v]) => [k === null ? null : nm(k), v] as [Name | null, QbValue]));
+    const ped = (name: string, aiType: string, links: number[]): Struct =>
+        node([
+            ["Name", nm(name)],
+            ["Class", nm("Pedestrian")],
+            ["Pos", new Vector("vector", [1, 2, 3])],
+            ["Type", nm("Ped_Skateboard_a")],
+            [null, nm("CreatedAtStart")],
+            ["PedAI_Type", nm(aiType)],
+            ["profile", nm("Ped_Skateboard_a")],
+            ["Links", links],
+        ]);
+    const waypoint = (name: string, pedType: string, action: string, links: number[], more: E[] = []): Struct =>
+        node([
+            ["Name", nm(name)],
+            ["Class", nm("Waypoint")],
+            ["Pos", new Vector("vector", [4, 5, 6])],
+            [null, nm("CreatedAtStart")],
+            [null, nm("continue")],
+            ["Type", nm("PedAI")],
+            ["PedType", nm(pedType)],
+            ["priority", nm("Normal")],
+            ["ContinueWeight", new Float(1)],
+            ["SkateAction", nm(action)],
+            ["Links", links],
+            ...more,
+        ]);
+    const array = [
+        ped("SKATER", "skater", [1]), // 0
+        waypoint(
+            "W_JUMP",
+            "Skate",
+            "Vert_Grab",
+            [2],
+            [
+                ["JumpHeight", new Float(100)],
+                ["SpinAngle", 180],
+                ["SpinDirection", nm("Rand")],
+                [null, nm("JumpToNextNode")],
+            ],
+        ), // 1
+        waypoint("W_END", "Skate", "continue", []), // 2
+        ped("WALKER", "Stand", [4]), // 3
+        waypoint("W_WALK", "Skate", "continue", []), // 4 (a skating waypoint on a walker's path: Walk, as before)
+    ];
+    const made = new PortedNodes(array, names, new Set(), new Set(), [], {} as scriptPort.Thug2, null);
+    const [skater, jump, end, walker, walk] = array.map((n) => made.convert(n as Struct)!) as [
+        Struct,
+        Struct,
+        Struct,
+        Struct,
+        Struct,
+    ];
+    // the skating ped: THUG2's own skater ped (THUG2 BO.json ncomp_Pedestrian_3297: Type Ped_Skateboard_A, profile
+    // Ped_Skateboard_A, TriggerScript Ped_InitAI skater)
+    assert.equal((skater.get("Type") as Name).value, checksum("Ped_Skateboard_A"));
+    assert.equal((skater.get("TriggerScript") as Name).value, checksum(PED_SKATE));
+    assert.equal((skater.get("profile") as Name).value, checksum("Ped_Skateboard_a"));
+    assert.equal((walker.get("TriggerScript") as Name).value, checksum("thaw_ped_walk"));
+    // its path: the source's keys
+    assert.equal((jump.get("PedType") as Name).value, checksum("Skate"));
+    assert.equal((jump.get("SkateAction") as Name).value, checksum("Vert_Grab"));
+    assert.equal((jump.get("JumpHeight") as Float).value, 100);
+    assert.equal(jump.get("SpinAngle"), 180);
+    assert.equal((jump.get("SpinDirection") as Name).value, checksum("Rand"));
+    assert.ok(jump.hasFlag("JumpToNextNode") && jump.hasFlag("Continue") && jump.hasFlag("CreatedAtStart"));
+    assert.equal((end.get("SkateAction") as Name).value, checksum("continue"));
+    // a walker's path: Walk, no trick keys
+    assert.equal((walk.get("PedType") as Name).value, checksum("Walk"));
+    assert.equal(walk.get("SkateAction"), undefined);
+});
+
+test("a LevelObject's SoundType is kept only for a type THUG2's RigidBodySounds table has (round FIX2 R7)", () => {
+    // Read by hand: THAW's z_sz bouncy chairs {SoundType=metalchair} (also in THUGPRO's array: MetalChair is in THUG2's
+    // rigidbodysounds.qb, 134 types, key checksum case-insensitive) and Skate Ranch's {SoundType=BeerBottle, Laptop, TV...}
+    // (not in THUG2's table: set_sounds, rigidbody_component.cpp:296, reads the missing entry through null).
+    const names = new Map<number, string>();
+    const nm = (t: string): Name => {
+        names.set(checksum(t), t);
+        return new Name(checksum(t));
+    };
+    const object = (name: string, soundType: string): Struct =>
+        new Struct([
+            [nm("Name"), nm(name)],
+            [nm("Class"), nm("LevelObject")],
+            [nm("Pos"), new Vector("vector", [1, 2, 3])],
+            [nm("SoundType"), nm(soundType)],
+            [null, nm("bouncy")],
+        ]);
+    const chair = object("CHAIR", "metalchair");
+    const bottle = object("BOTTLE", "BeerBottle");
+    const sectors = new Set([checksum("CHAIR"), checksum("BOTTLE")]);
+    const assets = { soundTypes: new Set([checksum("MetalChair")]) } as unknown as pedsCars.Thug2Assets;
+    const made = new PortedNodes([chair, bottle], names, sectors, new Set(), [], {} as scriptPort.Thug2, assets);
+    assert.equal((made.levelObject(chair).get("SoundType") as Name).value, checksum("metalchair"));
+    assert.equal(made.levelObject(bottle).get("SoundType"), undefined);
+    // no THUG2 table known: left out
+    const none = new PortedNodes([chair], names, sectors, new Set(), [], {} as scriptPort.Thug2, null);
+    assert.equal(none.levelObject(chair).get("SoundType"), undefined);
 });

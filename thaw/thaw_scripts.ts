@@ -30,6 +30,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
+import * as pathSpawns from "thug2-level-converter-core/level_port/path_spawns.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
@@ -49,10 +50,27 @@ export const MAX_LIFE_PEDS = 24;
 // The made nodes' trigger scripts (THUG2's own ped AI and cars), in every converted level's .qb.
 export const PED_WALK = "thaw_ped_walk";
 export const PED_STAND = "thaw_ped_stand";
+export const PED_SKATE = "thaw_ped_skate"; // (a skating ped: THUG2's own skater ped AI - its levels' Ped_InitAI skater)
 export const CAR_DRIVE = "thaw_car_drive";
 export const MADE_SCRIPTS =
     `script ${PED_WALK} {\n    Ped_InitAI \n}\nscript ${PED_STAND} {\n    Ped_InitAI stand \n}\n` +
+    `script ${PED_SKATE} {\n    Ped_InitAI skater \n}\n` +
     `script ${CAR_DRIVE} {\n    Car_Generic01 \n}\n`;
+// A skating ped's waypoints keep the keys the source has (THUG2's ped AI reads them: PedType=Skate, SkateAction, the
+// jump and spin keys - src/game/world/ped_logic_path.cpp:42-98, 297-406, 690-700): Type, PedType, Priority,
+// ContinueWeight, SkateAction, JumpHeight, SpinAngle, SpinDirection and the flags Continue, JumpToNextNode,
+// SpineTransfer, RandomSpin.
+const SKATE_KEYS = [
+    "Type",
+    "PedType",
+    "Priority",
+    "ContinueWeight",
+    "SkateAction",
+    "JumpHeight",
+    "SpinAngle",
+    "SpinDirection",
+];
+const SKATE_FLAGS = ["Continue", "JumpToNextNode", "SpineTransfer", "RandomSpin"];
 
 // THAW's rail speed-up (skutils.qb's RailAccelerate, the trigger script of uphill rails: while the skater grinds the
 // rail and climbs, rate= more speed a frame - 5% by default). THAW's checks the trigger type first (`if TriggerType
@@ -490,6 +508,7 @@ export class PortedNodes {
     readonly counts = new Map<string, number>();
     lifePeds = 0;
     readonly pedPaths = new Set<number>();
+    readonly skaterPaths = new Set<number>(); // (the ones of them a skating ped walks)
     // TPN-THAW-4: THUGPRO's car scripts (not THAW's, so not in scriptQbs) that drive the car along its path
     readonly drivers = new Set<number>();
     // TP-71: nodes a THUGPRO script brings creates / kills by name (`Create name=X`): a ped or car not there at the
@@ -529,7 +548,10 @@ export class PortedNodes {
         for (const node of array) {
             if (node instanceof Struct && nodes.classOf(node, names) === "pedestrian" && this.wantedPed(node)) {
                 for (const link of this.waypointLinks(node) ?? []) {
-                    for (const i of pedsCars.follow(array, link, names)) this.pedPaths.add(i);
+                    for (const i of pedsCars.follow(array, link, names)) {
+                        this.pedPaths.add(i);
+                        if (this.isSkater(node)) this.skaterPaths.add(i);
+                    }
                 }
             }
         }
@@ -588,6 +610,12 @@ export class PortedNodes {
     private leftOut(what: string): Struct {
         this.count(what);
         return new Struct([[new Name(checksum("Class")), new Name(checksum("LeftOut"))]]);
+    }
+
+    // A skating ped: THUGPRO's Kyoto skater (TRG_PED_Skater01: PedAI_Type=skater, profile Ped_Skateboard_a, its own
+    // PedType=Skate path of 27 waypoints with tricks).
+    private isSkater(node: Struct): boolean {
+        return this.text(node.get("PedAI_Type")).toLowerCase() === "skater";
     }
 
     private wantedPed(node: Struct): boolean {
@@ -759,11 +787,16 @@ export class PortedNodes {
         if (!this.sectors.has(name)) this.count("collision-only objects");
         const entries: Entry[] = [];
         const collisionMode = checksum("CollisionMode");
+        const soundType = checksum("SoundType");
         for (const [k, value] of node.entries) {
             if (k === null) {
                 if (value instanceof Name && OBJECT_FLAGS.has(value.value)) entries.push([k, value]);
             } else if (OBJECT_KEYS.has(k.value)) {
                 if (k.value === collisionMode && !this.colObjects.has(name)) continue;
+                entries.push([k, value]);
+            } else if (k.value === soundType && value instanceof Name && this.assets?.soundTypes.has(value.value)) {
+                // (SoundType: only a type THUG2's RigidBodySounds table has - set_sounds goes through null on any other;
+                // THAW's own types - BeerBottle, TV, Laptop... - are left out: THUGPRO names THUG2's for them)
                 entries.push([k, value]);
             }
         }
@@ -782,7 +815,18 @@ export class PortedNodes {
         const flags: Entry[] = this.flags(node, "CreatedAtStart", "AbsentInNetGames");
         let ped: Entry[] = [];
         const index = this.index(node);
-        if (index !== undefined && this.pedPaths.has(index)) {
+        if (index !== undefined && this.skaterPaths.has(index)) {
+            // (a skating ped's path: the source's own keys - the skate tricks)
+            ped = SKATE_KEYS.flatMap((k): Entry[] =>
+                node.get(k) !== undefined
+                    ? [[key(n, k), node.get(k)!]]
+                    : k === "Type"
+                      ? [[key(n, k), key(n, "PedAI")]]
+                      : [],
+            );
+            ped.push(...SKATE_FLAGS.filter((f) => node.hasFlag(f)).map((f): Entry => [null, key(n, f)]));
+            this.count("skater waypoints");
+        } else if (index !== undefined && this.pedPaths.has(index)) {
             ped = [
                 [key(n, "Type"), key(n, "PedAI")],
                 [null, key(n, "Continue")],
@@ -792,7 +836,15 @@ export class PortedNodes {
             ];
         }
         this.count("waypoints");
-        return this.made([...this.base(node, "Waypoint"), ...flags, ...ped, ...this.links(node)]);
+        // (SpawnObjScript / params: the script an object arriving at the node runs - path_spawns.ts; portScripts takes
+        // them off the waypoints no object can run it for)
+        return this.made([
+            ...this.base(node, "Waypoint"),
+            ...flags,
+            ...ped,
+            ...pathSpawns.spawnEntries(node),
+            ...this.links(node),
+        ]);
     }
 
     private index(node: Struct): number | undefined {
@@ -810,9 +862,13 @@ export class PortedNodes {
         const n = this.names;
         // (the skeleton the THUG2 profile's model is rigged to: a woman's on THPS6_human was twisted - ped_rigs.ts)
         const rig = this.assets !== null ? this.assets.rig(profile) : pedRigs.MALE;
+        // (a skating ped - THUG2's own: Type Ped_Skateboard_A, its profile, Ped_InitAI skater - when its path is walked)
+        const skater = this.isSkater(node) && walking;
+        if (skater && (this.assets === null || this.assets.profileExists(pedsCars.FALLBACK_SKATER)))
+            profile = pedsCars.FALLBACK_SKATER;
         const entries: Entry[] = [
             ...this.base(node, "Pedestrian"),
-            [key(n, "Type"), key(n, rig.type)],
+            [key(n, "Type"), key(n, skater ? "Ped_Skateboard_A" : rig.type)],
             ...(atStart ? ([[null, key(n, "CreatedAtStart")]] as Entry[]) : []),
             [key(n, "PedAI_Type"), key(n, "Stand")],
             [key(n, "skeletonName"), key(n, rig.skeleton)],
@@ -821,13 +877,13 @@ export class PortedNodes {
             [key(n, "SuspendDistance"), 10000],
             [key(n, "lod_dist1"), 200],
             [key(n, "lod_dist2"), 201],
-            [key(n, "TriggerScript"), key(n, walking ? PED_WALK : PED_STAND)],
+            [key(n, "TriggerScript"), key(n, skater ? PED_SKATE : walking ? PED_WALK : PED_STAND)],
         ];
         if (links) entries.push([key(n, "Links"), links]);
         // (TP-71 / TP-73: one kept for a host option's toggle or a goal is absent in a network game as THAW's node says, as
         // a kept car is)
         if (!atStart) entries.push(...this.flags(node, "AbsentInNetGames"));
-        this.count(walking ? "walking peds" : "standing peds");
+        this.count(skater ? "skating peds" : walking ? "walking peds" : "standing peds");
         return this.made(entries);
     }
 
@@ -1117,6 +1173,15 @@ export function portScripts(
         }
     }
     for (const [, script, context] of made.triggers) roots.push([script, context]);
+    // The waypoints' SpawnObjScript (round FIX2): kept for the scripts that can run for the objects walking the path -
+    // THUG2's own (Car_Accel01) or brought along here - and taken off the others
+    const usable = (script: number, context: Context): boolean =>
+        tr.scriptAvailable(script) && (!thug2.scripts.has(script) || tr.thug2ScriptOk(script, [context]));
+    const spawns = pathSpawns.planSpawns(converted, names, usable);
+    roots.push(...spawns.roots);
+    const spawnsDropped = pathSpawns.dropSpawns(spawns);
+    made.counts.set("waypoint scripts kept (SpawnObjScript)", spawns.kept);
+    made.counts.set("waypoint scripts nothing can run (taken off)", spawnsDropped);
     const out = tr.run(roots);
     // (checked: no brought script names a collision-only geometry node anywhere - default parameters included)
     for (const [script, code] of out) {
