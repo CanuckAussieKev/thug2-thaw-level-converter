@@ -330,7 +330,10 @@ function key(names: Map<number, string>, text: string): Name {
     return new Name(value);
 }
 
-// A LevelObject's keys and flags THUG2's own LevelObjects have (BE's bouncy objects, LA's movers).
+// A LevelObject's keys and flags THUG2's own LevelObjects have (BE's bouncy objects, LA's movers). LightGroup: its
+// sector's light group, read by ParseNodeArray for LevelObjects too (src/game/commands/node_object_cfuncs.cpp, 0x005A34E0
+// - round FIX). (SoundType is not kept: a rigid body's type THUG2's RigidBodySounds hasn't is read through null -
+// rigidbody_component.cpp set_sounds 0x0042EB10.)
 const OBJECT_KEYS = new Set(
     [
         "Pos",
@@ -350,6 +353,7 @@ const OBJECT_KEYS = new Set(
         "skater_collision_rotation_factor",
         "skater_collision_assent",
         "skater_collision_radius",
+        "LightGroup",
     ].map(checksum),
 );
 const OBJECT_FLAGS = new Set(["CreatedAtStart", "AbsentInNetGames", "bouncy", "DieUponSettling"].map(checksum));
