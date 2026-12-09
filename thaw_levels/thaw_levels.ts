@@ -117,7 +117,26 @@ export const COMPAT = {
     goals: { enabled: false, engineOnly: new Set<number>() } as thugproGoals.GoalSettings,
     goalsInstall: null as thugproGoals.ThugproScripts | null,
     killZones: false, // (TP-76: THUGPRO's kill zones - thug2-thugpro-compat/thugpro_kills.ts)
+    // TP-9's network split (thaw_levels.json `collision_scope` network_only_set, round FIX B3): a TP-9 edit that sets any
+    // of these face bits goes only into the level's network collision (networkOnly)
+    netOnlySet: 0,
 };
+
+// Whether a TP-9 face edit belongs to network games only: it sets a bit of `collision_scope` network_only_set (0x10,
+// non-collidable: THAW's skater collides with those faces - its feelers skip only 0x10 faces, as THUG2's, coll_obj.h
+// - and THUGPRO's passes through them; a physical difference, so single-player keeps THAW's face and network games get
+// THUGPRO's). Such edits go into <level>_network.col.xbx, which THUG2 loads in a network game instead of
+// <level>.col.xbx (engine_scene_sectors.cpp WorldScene::load_collision_file); the base file keeps THAW's faces.
+export const networkOnly = (edit: thugproEdits.FaceEdit): boolean => (edit[1] & COMPAT.netOnlySet) !== 0;
+
+// A copy of a collision file whose objects and faces can be edited apart from the original's.
+export function copyCol(col: thug2Col.ColFile): thug2Col.ColFile {
+    const out: thug2Col.ColFile = {
+        objects: col.objects.map((o) => ({ ...o, faces: o.faces.map((f) => [...f] as thug2Col.Face) })),
+    };
+    if (col.pad !== undefined) out.pad = col.pad;
+    return out;
+}
 
 // TP-40 (thaw_levels.json `node_flag_values`): one flag's value in THUGPRO's table and in THAW's non-story state.
 export interface NodeFlagValue {
@@ -187,6 +206,8 @@ export function setCompat(name: string, withThugproNew = true): void {
     COMPAT.keepTriggerFaces =
         (profile.section("thaw_levels", "face_flags") as { keep_trigger_faces?: boolean }).keep_trigger_faces === true;
     COMPAT.colEdits = profile.section("thaw_levels", "hand_edits");
+    COMPAT.netOnlySet =
+        (profile.section("thaw_levels", "collision_scope") as { network_only_set?: number }).network_only_set ?? 0;
     COMPAT.frameAdjust = new Map(
         Object.entries(profile.section("thaw_levels", "frame_adjust")) as [string, number[]][],
     );
@@ -1859,7 +1880,15 @@ function cmdConvert(args: Args): void {
         // graffiti code tolerates it - PC-THAW-5 retired, round TPPASS2-GEO)
         let nodeText = level.text;
         let col = convertCol(colIn, (c) => level.triggers.has(c), shift, level.objectsGone, level.local);
-        if (edits !== null) thugproEdits.applyFaceEdits(edits, col, nodeReport); // (TP-9)
+        // (TP-9; its network-only edits into a second file for network games: networkOnly, round FIX B3)
+        let netCol: thug2Col.ColFile | null = null;
+        if (edits !== null) {
+            const net = copyCol(col);
+            const both = (e: thugproEdits.FaceEdit) => !networkOnly(e);
+            thugproEdits.applyFaceEdits(edits, col, nodeReport, both);
+            thugproEdits.applyFaceEdits(edits, net, [], both);
+            if (thugproEdits.applyFaceEdits(edits, net, nodeReport, networkOnly, ` - network games only`)) netCol = net;
+        }
         // (TP-37 / TP-38 / TP-39: THUGPRO's per-face edits of this zone's collision, hand_edits.ts)
         // (the breakables' too: their faces are THAW's, as THUGPRO's - round TPGEO3)
         const colEdits = handEdits.levelColEdits(COMPAT.colEdits, name);
@@ -1867,6 +1896,7 @@ function cmdConvert(args: Args): void {
             const [edited, lines] = handEdits.applyColEdits(col, colEdits, name);
             col = edited;
             nodeReport.push(...lines);
+            if (netCol !== null) netCol = handEdits.applyColEdits(netCol, colEdits, name)[0];
         }
         // (restarts over nothing - the shops' interiors - or over a kill zone: no network spawns, no kill targets)
         let groundReport: string[];
@@ -1877,6 +1907,12 @@ function cmdConvert(args: Args): void {
             nodeReport.push(...groundReport);
         }
         common.writeLevel(levelDir, name, scene, textures, col);
+        const netFile = path.join(levelDir, `${name}_network.col.xbx`);
+        if (netCol !== null) {
+            const data = thug2Col.writeCol(netCol);
+            thug2Col.readCol(data, `${name}_network`);
+            fs.writeFileSync(netFile, data);
+        } else fs.rmSync(netFile, { force: true });
         common.reportLevel(report, name, scene, textures, col, warnings);
         report.push(...nodeReport);
         // (z-fighting: the scene's coplanar overlaps resolved, once its qb says what is drawn - zfight_resolve.ts)

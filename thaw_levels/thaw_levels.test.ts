@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checksum, Name, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
+import type * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
 import { formatG } from "thug2-level-converter-core/lib/numbers.ts";
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
@@ -14,14 +15,18 @@ import {
     applyNodeFlags,
     applySpawns,
     COMPAT,
+    copyCol,
+    editsFor,
     levelName,
     moveTree,
     netOnlyRails,
+    networkOnly,
     nodeFlagScript,
     setCompat,
     sixteenths,
     zoneNodeFlags,
 } from "./thaw_levels.ts";
+import { applyFaceEdits } from "./thugpro_edits.ts";
 
 test("formatG is Python's %g / %.9g: exact value, halves to even", () => {
     const values = [100.0625, -0.0, 0.0, 12660.4375, -61514.9375, 1e-5, 0.0001, 123456789.0, 1234567.0, 999999.5];
@@ -356,4 +361,61 @@ zfightGates("thaw", {
     z_sm: 605, // measured 324
     z_sr: 1118, // measured 734
     z_sv2: 3583, // measured 2706
+});
+
+test("TP-9 network split: THUGPRO's non-collidable edits only in the network collision (round FIX B3)", () => {
+    // Read by hand: THAW's data\worlds\worldzones\z_ma\z_ma_net.pak.wpc, Z_MA.col (after its 48-byte grid header),
+    // object 172 (checksum 0xA2A9246F, Z_MA_Sk_JOW_Mall_Graffiti14), 2 faces - bytes `00 00 00 00 00 01 02 ff` and
+    // `00 00 00 00 00 03 01 ff`: flags 0 (solid). THUGPRO's (data\pre\z_macol.prx, levels\z_ma\z_ma.col.xbx, object
+    // 1130 - the same checksum): `10 00 ...` on both, 0x10. The profile's TP-9 edits for it: [0, 16, 0, -1], [1, 16, 0, -1].
+    setCompat("thugpro");
+    assert.equal(COMPAT.netOnlySet, 0x10);
+    const edits = editsFor("Z_MA")!;
+    assert.deepEqual(edits.faces.Z_MA_Sk_JOW_Mall_Graffiti14!.edits, [
+        [0, 16, 0, -1],
+        [1, 16, 0, -1],
+    ]);
+    assert.equal(networkOnly([0, 0x10, 0, -1]), true);
+    assert.equal(networkOnly([0, 0x10, 0x4, -1]), true); // (El's tree: non-collidable, wallride off)
+    assert.equal(networkOnly([0, 0x4, 0, -1]), false); // (Ma's doors: wallride on - every mode)
+    assert.equal(networkOnly([0, 0, 0, 7]), false); // (terrain - every mode)
+    const o: thug2Col.ColObject = {
+        checksum: checksum("Z_MA_Sk_JOW_Mall_Graffiti14"),
+        flags: 0,
+        smallFaces: 1,
+        fixedVerts: 0,
+        bbox: [0, 0, 0, 1, 1, 1, 1, 1],
+        verts: [
+            [0, 0, 0],
+            [1, 0, 0],
+            [0, 1, 0],
+            [1, 1, 0],
+        ],
+        intensities: Buffer.alloc(4),
+        faces: [
+            [0, 0, 0, 1, 2],
+            [0, 0, 3, 1, 2],
+        ],
+        reach: Buffer.alloc(0),
+        bsp: { kind: "leaf", faces: [0, 1], low: 3 },
+    };
+    const base = { objects: [o] };
+    const net = copyCol(base);
+    // (as thaw_levels.ts convert: the base gets the edits for every mode, the copy those and the network-only ones)
+    assert.equal(
+        applyFaceEdits(edits, base, [], (e) => !networkOnly(e)),
+        0,
+    );
+    assert.equal(applyFaceEdits(edits, net, [], networkOnly), 2);
+    assert.deepEqual(
+        base.objects[0]!.faces.map((f) => f[0]),
+        [0, 0],
+    ); // single-player: THAW's (solid)
+    assert.deepEqual(
+        net.objects[0]!.faces.map((f) => f[0]),
+        [0x10, 0x10],
+    ); // network games: THUGPRO's
+    setCompat("none");
+    assert.equal(COMPAT.netOnlySet, 0);
+    setCompat("thugpro");
 });

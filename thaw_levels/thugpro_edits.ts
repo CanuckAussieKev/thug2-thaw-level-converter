@@ -441,8 +441,18 @@ export function applyNodeEdits(
 
 // --- collision faces (TP-9) -------------------------------------------------------------------------------------
 
-// The converted collision's faces with THUGPRO's per-face flag and terrain edits: in place.
-export function applyFaceEdits(edits: ZoneEdits, col: thug2Col.ColFile, report: string[]): void {
+// One TP-9 edit: [face index, flags set, flags cleared, terrain (-1: unchanged)].
+export type FaceEdit = FaceEdits["edits"][number];
+
+// The converted collision's faces with THUGPRO's per-face flag and terrain edits: in place - the edits `which` takes
+// (default: all; the network collision's split, thaw_levels.ts networkOnly). Returns the faces edited.
+export function applyFaceEdits(
+    edits: ZoneEdits,
+    col: thug2Col.ColFile,
+    report: string[],
+    which: (edit: FaceEdit) => boolean = () => true,
+    what = "",
+): number {
     let faces = 0;
     let objects = 0;
     for (const [text, e] of Object.entries(edits.faces)) {
@@ -451,13 +461,17 @@ export function applyFaceEdits(edits: ZoneEdits, col: thug2Col.ColFile, report: 
         if (o.faces.length !== e.faces) {
             throw new FormatError(`TP-9: ${text} has ${o.faces.length} faces, the profile's edits are for ${e.faces}`);
         }
-        for (const [i, set, clear, terrain] of e.edits) {
+        const taken = e.edits.filter(which);
+        for (const [i, set, clear, terrain] of taken) {
             const f = o.faces[i]!;
             f[0] = (f[0] | set) & ~clear & 0xffff;
             if (terrain >= 0) f[1] = terrain;
             faces += 1;
         }
-        objects += 1;
+        if (taken.length) objects += 1;
     }
-    if (faces) report.push(`  TP-9: ${faces} collision face(s) in ${objects} object(s) with THUGPRO's flags / terrain`);
+    if (faces) {
+        report.push(`  TP-9: ${faces} collision face(s) in ${objects} object(s) with THUGPRO's flags / terrain${what}`);
+    }
+    return faces;
 }
