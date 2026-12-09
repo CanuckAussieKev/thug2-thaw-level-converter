@@ -1299,12 +1299,27 @@ export function netOnlyRails(
 // TP-52: a node of a class THUGPRO keeps whole (COMPAT.nodeClasses), as THUGPRO has it: THAW's keys, the lists'
 // TriggerScript taken off (THAW's script isn't in the level), the keys of `unset` taken off, and for the classes
 // `notMade` not created at the start (their THAW behaviour - sounds, cameras, navigation - isn't ported). Null: no such node.
-export function keptNode(node: Struct, names: ReadonlyMap<number, string>): Struct | null {
+export function keptNode(
+    node: Struct,
+    names: ReadonlyMap<number, string>,
+    drawn: ReadonlySet<number> | null = null,
+): Struct | null {
     const cls = nodes.classOf(node, names);
     if (!COMPAT.nodeClasses.keep.has(cls) || !(node.get("Name") instanceof Name)) return null;
     const copy = new Struct(node.entries.map(([k, v]) => [k, v]));
     copy.remove("TriggerScript");
     for (const k of COMPAT.nodeClasses.unset.get(cls) ?? []) copy.remove(k);
+    // A light's ExcludeGeometry (the sectors it must not light - LevelLamp::find_sectors, src/engine/gfx/scene_lights.cpp
+    // :259-266 compares the list with the scene's sectors' names) is kept for the sectors the converted scene has: a
+    // name of a sector left out (night pieces, LODs) lights nothing either way. THUGPRO's lists are THAW's reduced the
+    // same way (round FIX2: every one of 2,000+ lists compared is a subset of THAW's, an emptied one stays `[]`).
+    const exclude = cls === "levellight" && drawn !== null ? copy.get("ExcludeGeometry") : undefined;
+    if (Array.isArray(exclude)) {
+        copy.set(
+            "ExcludeGeometry",
+            exclude.filter((v) => !(v instanceof Name) || drawn!.has(v.value)),
+        );
+    }
     if (COMPAT.nodeClasses.notMade.has(cls)) copy.removeFlag("CreatedAtStart");
     return copy;
 }
@@ -1433,7 +1448,7 @@ export function convertLevelNodes(
         // TP-52: the classes nothing here makes, as THUGPRO's array has them
         array = array.map((n) => {
             if (!(n instanceof Struct) || gone.has(nameOf(n) ?? -1)) return n;
-            const kept = keptNode(n, names);
+            const kept = keptNode(n, names, drawn);
             if (kept === null) return n;
             m.ids.add(kept);
             return kept;

@@ -18,6 +18,7 @@ import {
     COMPAT,
     copyCol,
     editsFor,
+    keptNode,
     levelName,
     moveTree,
     netOnlyRails,
@@ -460,4 +461,37 @@ test("LevelObjects with collision and no scene sector kept; without either left 
     assert.ok(made.local.has(crane1) && !made.gone.has(crane1));
     made.levelObject(prop); // (no sector, no collision: left out as before)
     assert.ok(made.gone.has(checksum("Z_HO_Story_Prop")));
+});
+
+test("TP-52 (round FIX2): a kept LevelLight keeps its ExcludeGeometry, reduced to the sectors the scene has", () => {
+    setCompat("thugpro");
+    const names = new Map<number, string>();
+    const nm = (text: string): Name => {
+        names.set(checksum(text), text);
+        return new Name(checksum(text));
+    };
+    const light = (exclude: Name[]): Struct =>
+        new Struct([
+            [nm("Name"), nm("Z_BH_Light_1")],
+            [nm("Class"), nm("LevelLight")],
+            [nm("TriggerScript"), nm("Z_BH_NightScript")],
+            [nm("ExcludeGeometry"), exclude],
+        ]);
+    const a = checksum("Z_BH_g_strip_building_02");
+    const b = checksum("Z_BH_NightOn_02_Glow_01"); // (a night piece the scene leaves out)
+    const c = checksum("Z_BH_g_kulture_shops02b");
+    const input = light([new Name(a), new Name(b), new Name(c)]);
+    // the sectors of the converted scene: a and c
+    const kept = keptNode(input, names, new Set([a, c]))!;
+    assert.deepEqual(
+        (kept.get("ExcludeGeometry") as Name[]).map((n) => n.value),
+        [a, c],
+    );
+    assert.equal(kept.get("TriggerScript"), undefined);
+    assert.equal(kept.get("Name") instanceof Name && (kept.get("Name") as Name).value, checksum("Z_BH_Light_1"));
+    // none of the list's sectors drawn: the key stays, empty (as THUGPRO's - an emptied list is `[]`)
+    assert.deepEqual(keptNode(input, names, new Set([checksum("other")]))!.get("ExcludeGeometry"), []);
+    // no scene known: the list as it is; the source node is not changed
+    assert.equal((keptNode(input, names)!.get("ExcludeGeometry") as Name[]).length, 3);
+    assert.equal((input.get("ExcludeGeometry") as Name[]).length, 3);
 });
