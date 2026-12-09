@@ -21,6 +21,10 @@
       "types": "./thaw/thaw.ts",
       "default": "./thaw/thaw.js"
     },
+    "./thaw/thaw_sfx.ts": {
+      "types": "./thaw/thaw_sfx.ts",
+      "default": "./thaw/thaw_sfx.js"
+    },
     "./thaw/thaw_scripts.ts": {
       "types": "./thaw/thaw_scripts.ts",
       "default": "./thaw/thaw_scripts.js"

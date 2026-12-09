@@ -28,6 +28,7 @@ What other repositories may import - package.json's `exports`, nothing else (`im
 
 - `thaw/thaw.ts` - THAW's level files read: archives, scenes, textures, collision and QB (THAW's token form).
 - `thaw/thaw_scripts.ts` - THAW's level scripts ported to THUG2's free skate (people, cars, rails, particles) - Project 8's too.
+- `thaw/thaw_sfx.ts` - THAW's rigid-body sound types and its zones' sound files, written as THUG2 `.snd` sounds (a converted level's bouncy objects keep their SoundType).
 - `thaw/node_flags.ts` - THAW's node flags (the non-story node sets) as THUG2 scripts.
 - `thaw_levels/thaw_levels.ts` - the converter's steps (materials, zones, frame shifts): the content pipeline's THAW BMX tools use them.
 

@@ -350,8 +350,7 @@ function key(names: Map<number, string>, text: string): Name {
 
 // A LevelObject's keys and flags THUG2's own LevelObjects have (BE's bouncy objects, LA's movers). LightGroup: its
 // sector's light group, read by ParseNodeArray for LevelObjects too (src/game/commands/node_object_cfuncs.cpp, 0x005A34E0
-// - round FIX). (SoundType is not kept: a rigid body's type THUG2's RigidBodySounds hasn't is read through null -
-// rigidbody_component.cpp set_sounds 0x0042EB10.)
+// - round FIX). (SoundType is kept apart, for the types THAW's RigidBodySounds has: PortedNodes.soundTypes.)
 const OBJECT_KEYS = new Set(
     [
         "Pos",
@@ -523,6 +522,12 @@ export class PortedNodes {
     // 0x0041C7B0). THAW's Ho crane boxes Z_HO_CranePhase1/2/3_Collision - invisible, Phase1 made at start - were left
     // out as objects without a sector (round FIX B4). Empty unless the caller fills it (THAW's levels do).
     readonly sectorless = new Set<number>();
+    // Round THAWSFX: THAW's rigid-body sound types (its RigidBodySounds - thaw_sfx.ts): a LevelObject's SoundType is kept
+    // when THAW's table has the type (the level's LevelRigidBodySounds gets the type's structure - THUG2's engine reads
+    // it before its own table: rigidbody_component.h find_sound_type); `usedSoundTypes` the ones kept, in order.
+    // Empty: none kept.
+    soundTypes: ReadonlySet<number> = new Set();
+    readonly usedSoundTypes = new Set<number>();
     private indices: Map<QbValue, number> | null = null;
 
     constructor(
@@ -787,12 +792,16 @@ export class PortedNodes {
         if (!this.sectors.has(name)) this.count("collision-only objects");
         const entries: Entry[] = [];
         const collisionMode = checksum("CollisionMode");
+        const soundType = checksum("SoundType");
         for (const [k, value] of node.entries) {
             if (k === null) {
                 if (value instanceof Name && OBJECT_FLAGS.has(value.value)) entries.push([k, value]);
             } else if (OBJECT_KEYS.has(k.value)) {
                 if (k.value === collisionMode && !this.colObjects.has(name)) continue;
                 entries.push([k, value]);
+            } else if (k.value === soundType && value instanceof Name && this.soundTypes.has(value.value)) {
+                entries.push([k, value]);
+                this.usedSoundTypes.add(value.value);
             }
         }
         entries.push(...this.links(node));

@@ -42,6 +42,7 @@ import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import { applyNodeFlags, nodeFlagScript } from "../thaw/node_flags.ts";
 import * as thaw from "../thaw/thaw.ts";
 import * as thawScripts from "../thaw/thaw_scripts.ts";
+import * as thawSfx from "../thaw/thaw_sfx.ts";
 import * as thugproEdits from "./thugpro_edits.ts";
 import * as thugproNew from "./thugpro_new.ts";
 
@@ -934,8 +935,11 @@ export class Port {
     readonly particles: Map<string, string>;
     // PC-THAW-14: the models converted from THAW's own (convertThawModels), lower case as nodes name them
     readonly thawModels = new Set<string>();
+    // Round THAWSFX: THAW's rigid-body sound types and its sound files (thaw_sfx.ts)
+    readonly sfx: thawSfx.ThawSounds;
 
     constructor(args: Args, names: Map<number, string>) {
+        this.sfx = new thawSfx.ThawSounds(args.thaw, names);
         this.thug2 = new scriptPort.Thug2(args.thug2);
         this.assets = new pedsCars.Thug2Assets(args.thug2);
         this.globals = thawScripts.globalSources(
@@ -1123,6 +1127,7 @@ export interface LevelNodes {
     local: Set<number>;
     objectsGone: Set<number>;
     goalsScript: string | null; // the level's goals_script (with a Port): THUGPRO's (TP-73) or ours, goalsName
+    sounds: thawSfx.ConvertedSound[]; // (round THAWSFX: its bouncy objects' sounds, for <staging>\sounds\...)
 }
 
 // The node array: kept nodes and kill zones (THUG2's SK3_KillSkater, each naming a restart) as <name>.qb; with a
@@ -1443,6 +1448,7 @@ export function convertLevelNodes(
         if (COMPAT.goalsInstall !== null)
             made.goalNodes = thugproGoals.goalNodes(COMPAT.goalsInstall, name, port.thug2);
         for (const model of port.thawModels) made.thawModels.add(model);
+        made.soundTypes = new Set(port.sfx.types.keys()); // (round THAWSFX)
         const m = made;
         array = array.map((n) => (n instanceof Struct ? (m.convert(n) ?? n) : n));
         // TP-52: the classes nothing here makes, as THUGPRO's array has them
@@ -1624,6 +1630,22 @@ export function convertLevelNodes(
         (extra?.setupNs ?? "") +
         (extra?.optionItemsNs ?? "") +
         (port === null ? "" : goals !== null ? goals.globalsNs : goalsScriptNs(name));
+    // Round THAWSFX: the bouncy objects' sound types (their SoundType kept: PortedNodes.soundTypes) as the level's own
+    // table, LevelRigidBodySounds (THUG2's engine reads it before RigidBodySounds - find_sound_type), and the sounds
+    // they play converted from THAW's sound files, loaded by LoadTerrain (thaw_sfx.ts)
+    const sfx = made !== null && port !== null ? thawSfx.levelSounds(made.usedSoundTypes, port.sfx, zone) : null;
+    if (sfx?.types.length) {
+        text += thawSfx.levelTableNs(sfx.types, names);
+        const start = "script LoadTerrain {\n";
+        if (text.split(start).length - 1 !== 1) throw new FormatError(`${name}: LoadTerrain not found once`);
+        if (sfx.sounds.length) text = text.replace(start, () => `${start}${thawSfx.loadSoundsNs(sfx.sounds)}`);
+        report.push(
+            `  sound types: ${sfx.types.map(([t]) => qb.nameText(t, names)).join(", ")}; ${sfx.sounds.length} sounds` +
+                (sfx.missing.length
+                    ? ` (not in THAW's sound files: ${sfx.missing.map((c) => qb.nameText(c, names)).join(", ")})`
+                    : ""),
+        );
+    }
     if (breakingNames.size) {
         // The breakables' glass sound (THAW's MA_BreakGlass plays HitGlassPane2x; THUG2 has it too, loaded per level):
         // loaded by the level's LoadTerrain, which load_level runs while loading (the level-specific sounds script
@@ -1653,6 +1675,7 @@ export function convertLevelNodes(
         local,
         objectsGone,
         goalsScript,
+        sounds: sfx?.sounds ?? [],
     };
 }
 
@@ -1933,6 +1956,13 @@ function cmdConvert(args: Args): void {
             nodeReport.push(...groundReport);
         }
         common.writeLevel(levelDir, name, scene, textures, col);
+        // (round THAWSFX: the bouncy objects' sounds - shared by levels, named by their source zone: the same file
+        // whichever level writes it)
+        for (const s of level.sounds) {
+            const file = path.join(out, "sounds", ...s.path.split("\\")) + ".snd";
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, s.data);
+        }
         const netFile = path.join(levelDir, `${name}_network.col.xbx`);
         if (netCol !== null) {
             const data = thug2Col.writeCol(netCol);
