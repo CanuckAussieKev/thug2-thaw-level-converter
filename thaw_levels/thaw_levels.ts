@@ -17,6 +17,7 @@ import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import * as common from "thug2-level-converter-core/level_port/common.ts";
+import { recordDrop, setDropScope } from "thug2-level-converter-core/level_port/drop_audit.ts";
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
@@ -34,7 +35,7 @@ import { findPath, resolveInstall } from "thug2-level-converter-core/lib/install
 import { requireNs } from "thug2-level-converter-core/lib/neverscript.ts";
 import { formatG, maxOf, minOf, parseFloatStrict, roundHalfEven } from "thug2-level-converter-core/lib/numbers.ts";
 import { StructError } from "thug2-level-converter-core/lib/struct.ts";
-import { titleCase, valueText } from "thug2-level-converter-core/lib/text.ts";
+import { hex8, titleCase, valueText } from "thug2-level-converter-core/lib/text.ts";
 import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
@@ -648,12 +649,12 @@ export function convertScene(
     const materials = geom.materials.map(toThug2Material);
     const byChecksum = new Map(materials.map((m) => [m.checksum, m]));
     const sectors: thug2Scene.Sector[] = [];
-    const hex8 = (n: number): string => n.toString(16).toUpperCase().padStart(8, "0");
+    const hexText = (n: number): string => n.toString(16).toUpperCase().padStart(8, "0");
     for (const s of geom.sectors) {
         if (drop.has(s.checksum)) continue;
         if (s.flags & thug2Scene.SEC_BILLBOARD) {
             // (every vertex at the pivot: THAW's shader spreads them out to face the camera)
-            warnings.push(`sector ${hex8(s.checksum)}: billboard - left out`);
+            warnings.push(`sector ${hexText(s.checksum)}: billboard - left out`);
             continue;
         }
         const out: thug2Scene.Sector = {
@@ -935,6 +936,7 @@ export class Port {
     readonly particles: Map<string, string>;
     // PC-THAW-14: the models converted from THAW's own (convertThawModels), lower case as nodes name them
     readonly thawModels = new Set<string>();
+    readonly models = new Map<string, ThawModel>(); // (round NODROP: their node arrays and scripts - writeThawModelQbs)
     // Round THAWSFX: THAW's rigid-body sound types and its sound files (thaw_sfx.ts)
     readonly sfx: thawSfx.ThawSounds;
 
@@ -961,7 +963,12 @@ function writeLevelQb(
     names: Map<number, string>,
     drop: ReadonlySet<number> = new Set(),
 ): void {
-    const [netText, marked] = nodes.netGameNodes(text, scripts);
+    // (round NODROP: a stream component on every object whose scripts play streams on it; the stream commands are kept
+    // since - nodes.supportStreams)
+    const [streamText, streams] = nodes.supportStreams(text, scripts);
+    if (streams)
+        print(`  ${path.win32.basename(file)}: ${streams} object(s) given a stream component (SupportStreams)`);
+    const [netText, marked] = nodes.netGameNodes(streamText, scripts);
     if (marked) print(`  ${path.win32.basename(file)}: ${marked} node(s) changed for network games`);
     common.nsCompile(ns, netText, file);
     // (TPN-THAW-4: ours of the scripts THUGPRO's replace taken out first)
@@ -1143,21 +1150,43 @@ function portChangeEntry(name: string): compat.Entry | null {
 // PC-THAW-14 thaw_models: a model of THAW's data\models (`model` as nodes name it: "veh\\veh_sm_ferriscar\\
 // veh_sm_ferriscar.mdl"; its .mdl / .tex / .col / .qb files, each with .wpc) as THUG2's model files in
 // <out>\models\<the same path>: .mdl.xbx (a THUG2 model is a scene file's layout, in the model's own space - the
-// sectors converted as the levels' are, convertScene), .tex.xbx, .col.xbx (convertCol: no trigger faces) and .qb, its
-// node array <stem>_NodeArray: the model's rails, which a Vehicle's rail manager moves with it (THUG2's own idiom:
-// Barcelona's drawbridges, veh_ba_bridge_north.qb). Rail nodes keep THAW's entries THUG2 reads (Pos, Angles, Name,
-// Class, Type, TerrainType, Links; CreatedAtStart, LipOverride, DefaultLine - CRailManager::AddNode); their
-// TriggerScripts are left out (the ferris car's TRG_Rail01Script calls SM_FerrisCarBalanceReset, a goal helper easing
-// lip balance, not brought). make_menu_level copies <out>\models into the overlay. Returns false (and reports why)
-// when THAW hasn't the model.
+// sectors converted as the levels' are, convertScene), .tex.xbx, .col.xbx and .qb, its node array <stem>_NodeArray:
+// the model's rails, which a Vehicle's rail manager moves with it (THUG2's own idiom: Barcelona's drawbridges,
+// veh_ba_bridge_north.qb). Rail nodes keep THAW's entries THUG2 reads (Pos, Angles, Name, Class, Type, TerrainType,
+// Links; CreatedAtStart, LipOverride, DefaultLine - CRailManager::AddNode). make_menu_level copies <out>\models into
+// the overlay. Null (and the reason reported) when THAW hasn't the model.
+// (round NODROP: the model's TriggerScripts, as the THPS4 converter's vehicle_models.ts has them since round
+// FLOATGOAL) A node that hands the skater its script in THUG2 - a rail (core_grind.cpp trigger_rail_node: the rail
+// found by its name in the object's node array) or a node named as one of the model's collision objects (the trigger
+// component looks a trigger face's collision object name up in the hit object's node array) - keeps its TriggerScript,
+// renamed under the model's stem (`<stem>_<script>`: models may share script names), and those collision objects keep
+// their trigger faces. The scripts are translated with the level's whose objects use the model (the ferris car's
+// TRG_Rail01Script calls Santa Monica's SM_FerrisCarBalanceReset: portScripts' modelRoots), and written into the
+// model's .qb after its node array (writeThawModelQbs, once every level is converted); a node whose script no level
+// brought loses it there. Other nodes of the model's array (a Vehicle's model reads only its rails) are counted.
+export interface ThawModel {
+    model: string; // THAW's model path, lower case
+    dir: string; // the output folder
+    stem: string;
+    nodes: Struct[]; // the kept nodes (their TriggerScripts under their THUG2 names)
+    source: thawScripts.ThawSource; // the model's scripts its nodes hand the skater, under their THUG2 names
+    triggers: number[]; // those scripts' THUG2 names
+    bodies: Map<number, Buffer>; // the translated scripts (portScripts' modelBodies, from the levels using the model)
+    names: Map<number, string>;
+}
+
+// The script `script` of the model `stem` under its THUG2 name.
+export function thawModelScriptName(stem: string, script: string): string {
+    return `${stem}_${script}`;
+}
+
 export function convertThawModel(
     thawFolder: string,
     model: string,
-    ns: string,
     out: string,
     names: Map<number, string>,
     report: string[],
-): boolean {
+): ThawModel | null {
     const parts = model.toLowerCase().split(/[\\/]/);
     const stem = parts.at(-1)!.replace(/\.mdl$/, "");
     const dirs = parts.slice(0, -1);
@@ -1169,25 +1198,38 @@ export function convertThawModel(
     const [mdl, texData, colData, qbData] = [file(".mdl"), file(".tex"), file(".col"), file(".qb")];
     if (mdl === null || texData === null || colData === null || qbData === null) {
         report.push(`PC-THAW-14: ${model}: not in THAW's data\\models (.mdl / .tex / .col / .qb) - left out`);
-        return false;
+        return null;
     }
     const warnings: string[] = [];
     const scene = convertScene(thaw.readGeom(mdl, `${stem}.mdl`), warnings);
     const textures = thaw.readTex(texData, `${stem}.tex`);
-    const col = convertCol(thaw.readCol(colData, `${stem}.col`), () => false, [0.0, 0.0, 0.0]);
+    const thawCol = thaw.readCol(colData, `${stem}.col`);
     const q = new thaw.QbItems(qbData, `${stem}.qb`, names);
     const raw = q.get(`${stem}_NodeArray`);
     if (!Array.isArray(raw)) throw new FormatError(`${model}: no ${stem}_NodeArray in its .qb`);
     const array = nodes.expandIncludes(raw, new Map(q.globals.map(([k, v]) => [k.value, v])));
-    // (the rails, Links renumbered to the kept nodes)
+    const collision = new Set(thawCol.objects.map((o) => o.checksum));
+    const trigger = checksum("TriggerScript");
+    // (a node that hands the skater its TriggerScript in THUG2: above)
+    const runsTrigger = (node: Struct): boolean => {
+        if (!(node.get("TriggerScript") instanceof Name)) return false;
+        if (nodes.classOf(node, names) === "railnode") return true;
+        const name = node.get("Name");
+        return name instanceof Name && collision.has(name.value);
+    };
+    // (the rails and the trigger nodes, Links renumbered to the kept nodes)
     const kept = new Map<number, number>();
+    let otherNodes = 0;
     array.forEach((node, i) => {
-        if (node instanceof Struct && nodes.classOf(node, names) === "railnode") kept.set(i, kept.size);
+        if (!(node instanceof Struct)) return;
+        if (nodes.classOf(node, names) === "railnode" || runsTrigger(node)) kept.set(i, kept.size);
+        else otherNodes += 1;
     });
     const keys = ["Pos", "Angles", "Name", "Class", "Type", "TerrainType"].map(checksum);
     const flags = ["CreatedAtStart", "LipOverride", "DefaultLine"].map(checksum);
-    const rails: Struct[] = [];
-    let scriptsLeftOut = 0;
+    const kept2: Struct[] = [];
+    const wanted = new Map<number, number>(); // THAW's script -> its THUG2 name
+    const triggerObjects = new Set<number>();
     for (const [i] of kept) {
         const node = array[i] as Struct;
         const entries: qb.Entry[] = node.entries.filter(([k, v]) =>
@@ -1198,11 +1240,27 @@ export function convertThawModel(
             const to = links.filter((l): l is number => typeof l === "number" && kept.has(l)).map((l) => kept.get(l)!);
             if (to.length) entries.push([new Name(checksum("Links")), to]);
         }
-        if (node.get("TriggerScript") !== undefined) scriptsLeftOut += 1;
-        rails.push(new Struct(entries));
+        if (runsTrigger(node)) {
+            const script = (node.get("TriggerScript") as Name).value;
+            const own = thawModelScriptName(stem, names.get(script) ?? hex8(script));
+            names.set(checksum(own), own);
+            wanted.set(script, checksum(own));
+            entries.push([new Name(trigger), new Name(checksum(own))]);
+            const name = node.get("Name");
+            if (name instanceof Name && collision.has(name.value)) triggerObjects.add(name.value);
+        }
+        kept2.push(new Struct(entries));
     }
-    nodes.fixTerrains(rails, names);
-    const text = `${stem}_NodeArray = [\n${rails.map((r) => `    ${qb.toNs(r, names, 1)}`).join("\n")}\n]\n`;
+    nodes.fixTerrains(kept2, names);
+    const col = convertCol(thawCol, (c) => triggerObjects.has(c), [0.0, 0.0, 0.0]);
+    // (the model's scripts its nodes hand the skater, under their THUG2 names: a Source of their own)
+    const source = new thawScripts.ThawSource(q, MODEL_SCRIPTS, names);
+    const bodies = new Map(source.scripts);
+    source.scripts.clear();
+    for (const [script, own] of wanted) {
+        const body = bodies.get(script);
+        if (body !== undefined) source.scripts.set(own, body);
+    }
     const dir = path.join(out, "models", ...dirs);
     fs.mkdirSync(dir, { recursive: true });
     let data = thug2Scene.writeScene(scene);
@@ -1215,33 +1273,71 @@ export function convertThawModel(
     data = thug2Col.writeCol(col);
     thug2Col.readCol(data, stem);
     fs.writeFileSync(path.join(dir, `${stem}.col.xbx`), data);
-    common.nsCompile(ns, text, path.join(dir, `${stem}.qb`));
+    if (otherNodes) recordDrop("models", "model node: not a rail or trigger", otherNodes, `thaw/models`);
     report.push(
         `PC-THAW-14: ${model}: ${scene.sectors.length} sector(s), ${textures.textures.length} texture(s), ` +
-            `${col.objects.length} collision object(s), ${rails.length} rail node(s)` +
-            (scriptsLeftOut ? `; ${scriptsLeftOut} rail TriggerScript(s) left out` : "") +
+            `${col.objects.length} collision object(s), ${kept2.length} rail / trigger node(s)` +
+            (wanted.size ? `, ${wanted.size} TriggerScript(s) for the levels using it` : "") +
             (warnings.length ? `; ${warnings.join("; ")}` : ""),
     );
-    return true;
+    return {
+        model: model.toLowerCase(),
+        dir,
+        stem,
+        nodes: kept2,
+        source,
+        triggers: [...source.scripts.keys()],
+        bodies: new Map(),
+        names,
+    };
 }
 
-// PC-THAW-14: every model the register lists, converted (convertThawModel); the ones made, lower case.
+// The label of a model's scripts as a script_port Source (thaw_scripts.ts portScripts' modelSources).
+export const MODEL_SCRIPTS = "model";
+
+// PC-THAW-14: every model the register lists, converted (convertThawModel): {model path, lower case: it}.
 export function convertThawModels(
     thawFolder: string,
-    ns: string,
     out: string,
     names: Map<number, string>,
     report: string[],
-): Set<string> {
-    const made = new Set<string>();
+): Map<string, ThawModel> {
+    const made = new Map<string, ThawModel>();
     if (!portChange("thaw_models")) return made;
     const models = portChangeEntry("thaw_models")?.models;
     if (!Array.isArray(models)) return made;
     for (const model of models) {
         if (typeof model !== "string") throw new TypeError("PC-THAW-14: a model isn't a string");
-        if (convertThawModel(thawFolder, model, ns, out, names, report)) made.add(model.toLowerCase());
+        const m = convertThawModel(thawFolder, model, out, names, report);
+        if (m !== null) made.set(m.model, m);
     }
     return made;
+}
+
+// PC-THAW-14 (round NODROP): the models' .qb - the node array, a node keeping its TriggerScript where a level brought
+// the script, those scripts after it (core script_port appendScripts). Once every level is converted.
+export function writeThawModelQbs(models: Iterable<ThawModel>, ns: string, report: string[]): void {
+    const trigger = checksum("TriggerScript");
+    for (const m of models) {
+        let lost = 0;
+        const kept = m.nodes.map((node) => {
+            const script = node.get("TriggerScript");
+            if (!(script instanceof Name) || m.bodies.has(script.value)) return node;
+            lost += 1;
+            return new Struct(node.entries.filter(([k]) => k?.value !== trigger));
+        });
+        if (lost) recordDrop("models", "model TriggerScript: no level brought its script", lost, "thaw/models");
+        const text = `${m.stem}_NodeArray = [\n${kept.map((r) => `    ${qb.toNs(r, m.names, 1)}`).join("\n")}\n]\n`;
+        const qbPath = path.join(m.dir, `${m.stem}.qb`);
+        common.nsCompile(ns, text, qbPath);
+        if (m.bodies.size)
+            fs.writeFileSync(qbPath, scriptPort.appendScripts(fs.readFileSync(qbPath), m.bodies, m.names));
+        if (m.bodies.size || lost)
+            report.push(
+                `PC-THAW-14: ${m.model}: ${m.bodies.size} script(s) in its .qb` +
+                    (lost ? `; ${lost} TriggerScript(s) no level brought - taken off` : ""),
+            );
+    }
 }
 
 // PC-THAW-15 net_only_rails: the register's rail nodes of this area (TP-8's static rails on Santa Monica's ferris cars:
@@ -1521,17 +1617,34 @@ export function convertLevelNodes(
             ...(netRailsText ? [netRailsScript] : []),
         ]);
         const m = made;
+        // (round NODROP: the THAW models this level's objects use - their TriggerScripts translated with the level's,
+        // then taken out into the models' .qb: writeThawModelQbs)
+        const usedModels = [...port.models.values()].filter((tm) =>
+            original.some((n) => {
+                const model = n instanceof Struct ? n.get("model") : undefined;
+                return typeof model === "string" && model.toLowerCase() === tm.model;
+            }),
+        );
         let globalsText: string;
         [scripts, globalsText, scriptReport] = thawScripts.portScripts(
             converted,
             original,
             made,
-            [...port.globals, ...sources],
+            [...port.globals, ...sources, ...usedModels.map((tm) => tm.source)],
             port.thug2,
             names,
             provided,
             levelGeometryNames(converted, names, (n) => !m.sectors.has((n.get("Name") as Name).value)),
+            usedModels.flatMap((tm) => tm.triggers),
+            MODEL_SCRIPTS,
         );
+        for (const tm of usedModels)
+            for (const t of tm.triggers) {
+                const body = scripts.get(t);
+                if (body === undefined) continue;
+                scripts.delete(t);
+                tm.bodies.set(t, body);
+            }
         extraText =
             globalsText +
             thawScripts.MADE_SCRIPTS +
@@ -1788,13 +1901,17 @@ function cmdConvert(args: Args): void {
     const sky = convertSky(args, out, report);
     // PC-THAW-14: THAW's own models the register lists (with --static no objects are made: none)
     if (port !== null)
-        for (const m of convertThawModels(args.thaw, args.ns, out, names, report)) port.thawModels.add(m);
+        for (const [k, m] of convertThawModels(args.thaw, out, names, report)) {
+            port.thawModels.add(k);
+            port.models.set(k, m);
+        }
     for (const requested of wanted) {
         const info = BY_ZONE.get(requested.toLowerCase()) ?? BY_ZONE.get(`z_${requested.toLowerCase()}`);
         if (!info) {
             exitWith(`${requested}: not a THAW level this tool knows (${LEVELS.map((l) => l[0]).join(", ")})`);
         }
         const [zone, sign, location, icon, levelNum] = info;
+        setDropScope(`thaw/${zone.toLowerCase()}`); // (round NODROP: the drop audit's level)
         const file = zonePak(args.thaw, zone);
         if (!file) {
             print(`${zone}: no ${zone.toLowerCase()}_net.pak.wpc - skipped`);
@@ -2002,6 +2119,8 @@ function cmdConvert(args: Args): void {
             ...(level.goalsScript !== null ? { goals_script: level.goalsScript } : {}),
         });
     }
+    // (round NODROP: the models' .qb, with the TriggerScripts the levels brought)
+    if (port !== null) writeThawModelQbs(port.models.values(), args.ns, report);
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);

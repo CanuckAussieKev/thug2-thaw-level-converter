@@ -29,6 +29,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
+import { recordDrop } from "thug2-level-converter-core/level_port/drop_audit.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as pathSpawns from "thug2-level-converter-core/level_port/path_spawns.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
@@ -613,6 +614,7 @@ export class PortedNodes {
     }
 
     private leftOut(what: string): Struct {
+        recordDrop("free skate nodes", what); // (round NODROP: the drop audit)
         this.count(what);
         return new Struct([[new Name(checksum("Class")), new Name(checksum("LeftOut"))]]);
     }
@@ -1144,6 +1146,8 @@ export function portScripts(
     names: Map<number, string>,
     provided: ReadonlySet<number>,
     undrawn: ReadonlySet<number> = new Set(),
+    modelRoots: readonly number[] = [],
+    modelLabel = "",
 ): [Map<number, Buffer>, string, string, Map<string, number>] {
     const allNames = new Set<number>();
     for (const x of array) {
@@ -1155,11 +1159,17 @@ export function portScripts(
         const name = x.get("Name");
         if (name instanceof Name) nodeNames.add(name.value);
     }
-    const allowed = new Set([...GLOBAL_SOURCES, LEVEL]);
+    // (round NODROP: `modelRoots`, the scripts the level's THAW models hand the skater - thaw_levels convertThawModel -,
+    // run on the skater as the level's own trigger scripts are, from their Source labelled `modelLabel`)
+    const allowed = new Set([...GLOBAL_SOURCES, LEVEL, ...(modelLabel ? [modelLabel] : [])]);
     const tr = new Translator(sources, thug2, (label) => allowed.has(label), nodeNames, allNames, names, {
         provided,
         undrawn,
         objects: made.objectContexts,
+        auditPart: "free skate",
+        // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects that
+        // run them the component)
+        components: { [scriptPort.OBJECT]: ["stream"] },
     });
     for (const node of converted) {
         const name = node.get("Name");
@@ -1177,6 +1187,7 @@ export function portScripts(
         }
     }
     for (const [, script, context] of made.triggers) roots.push([script, context]);
+    for (const script of modelRoots) roots.push([script, SKATER]);
     // The waypoints' SpawnObjScript (round FIX2): kept for the scripts that can run for the objects walking the path -
     // THUG2's own (Car_Accel01) or brought along here - and taken off the others
     const usable = (script: number, context: Context): boolean =>
