@@ -1947,6 +1947,15 @@ function cmdConvert(args: Args): void {
             nodeReport.push(...lines);
             if (netCol !== null) netCol = handEdits.applyColEdits(netCol, colEdits, name)[0];
         }
+        // (THUG2 plays the sounds of the terrains a level's LoadTerrain loads: every terrain the collision's faces have -
+        // the network collision's too - is loaded: nodes.withLoadTerrain, round TERRAINSOUND)
+        nodeText = nodes.withLoadTerrain(
+            nodeText,
+            nodes.terrainNames(
+                new Set([...nodes.colTerrains(col), ...(netCol === null ? [] : nodes.colTerrains(netCol))]),
+            ),
+        );
+        writeLevelQb(args.ns, nodeText, path.join(levelDir, `${name}.qb`), level.scripts, names, level.drop);
         // (restarts over nothing - the shops' interiors - or over a kill zone: no network spawns, no kill targets)
         let groundReport: string[];
         // (PC-THAW-6 ground_restarts)
