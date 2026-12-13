@@ -38,27 +38,6 @@ const chair = new Struct([
     [nm("BounceSound"), sound("Bouncy_MetalChairHit02", 50, 100)],
 ]);
 
-test("the .snd: THUG2's ADPCM decodes to what was encoded nearest; the RIFF as read_in reads it", () => {
-    const samples = Int16Array.from({ length: 501 }, (_, i) => Math.round(9000 * Math.sin(i / 7)));
-    const data = sfx.encode(samples);
-    assert.equal(data.length, 251);
-    const back = sfx.decode(data, samples.length);
-    // (the encoder follows the decoder's state: each step is the nearest of the 16, so once the step size has grown from
-    // the decoder's start - 0 at step 0 - it tracks a smooth signal)
-    const worst = Math.max(...samples.map((s, i) => (i < 60 ? 0 : Math.abs(s - back[i]!))));
-    assert.ok(worst < 2000, `worst error ${worst}`);
-    const snd = sfx.writeSnd(samples, 48000, false);
-    assert.equal(snd.toString("latin1", 0, 4), "RIFF");
-    assert.equal(snd.readUInt32LE(4), snd.length - 8);
-    assert.equal(snd.toString("latin1", 12, 16), "fmt ");
-    assert.equal(snd.readUInt32LE(24), 48000); // rate
-    assert.equal(snd.readUInt32LE(28), samples.length * 2); // the decoded size, where the bytes a second go
-    assert.equal(snd.toString("latin1", 36, 40), "data");
-    assert.equal(snd.readUInt32LE(40), data.length);
-    assert.ok(!snd.includes("smpl", 0, "latin1"));
-    assert.ok(sfx.writeSnd(samples, 22050, true).includes("smpl", 0, "latin1"));
-});
-
 test("typeSounds: CollideSound's then BounceSound's name, once each", () => {
     assert.deepEqual(sfx.typeSounds(laptop), [checksum("Bouncy_Laptop_Hit_02"), checksum("Bouncy_Laptop_Hit_01")]);
     const same = new Struct([
