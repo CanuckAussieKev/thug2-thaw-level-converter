@@ -37,6 +37,7 @@
   },
   "commands": [
     "thaw_levels/migrate_layouts.ts",
+    "thaw_levels/node_inventory.ts",
     "thaw_levels/thaw_levels.ts",
     "thaw_levels/thugpro_compare.ts",
     "thaw_levels/thugpro_inventory.ts"

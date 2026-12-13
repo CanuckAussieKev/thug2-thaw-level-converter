@@ -14,17 +14,20 @@
 //   LevelObject   THAW's moving / bouncy objects: THUG2 has the same class with the same keys (BE's bouncy trash
 //                 cans: bouncy, contacts, coeff_...). Their sectors and collision are in their own space (centred
 //                 on the origin) - left where they are when a level is recentred (local_names).
-//   GameObject    the script objects (Type=Ghost, model="none") with their trigger scripts; the ones with THAW models
-//                 (goal letters, chairs...) are left out (THAW's .mdl isn't converted).
+//   GameObject    the script objects (Type=Ghost, model="none") with their trigger scripts; the ones with a model of THAW's
+//                 (goal letters, flags, arrows, tapes...) with that model converted (thaw_levels convertThawModel, round
+//                 THAWALL); THAW's rigid-body props (a `profile` of THAW's profile_levelobj.qb: chairs, barrels, tables...)
+//                 as THUG2's bouncy LevelObjects (propNode).
 //   Waypoint      kept (the paths scripts and cars follow); the ones peds walk as THUG2's ped AI waypoints.
 //   Pedestrian    THAW's ped AI and models don't run in THUG2: THUG2's ped AI at the same place (walking the
 //                 waypoints the ped links to, else standing) with a THUG2 profile like THAW's - the peds there in
 //                 free skate (CreatedAtStart, or created from NODEFLAG_PERMANENT_PEDS); goal / story peds not.
 //   LifeNode      THAW's ambient ped spots (ProfileName, Num_Objects): a standing THUG2 ped each (at most
 //                 MAX_LIFE_PEDS per level).
-//   Vehicle       a car whose script follows its path (Car_Generic01 / Obj_FollowPathLinked): THUG2's Car_Generic01
-//                 on the same waypoints; other cars there at the start parked. THUG2's model of the name, else
-//                 peds_cars.FALLBACK_CAR.
+//   Vehicle       THAW's own model (thaw_levels convertThawModel: its hierarchy - body, wheels -, rails and skitch
+//                 hooks; round THAWALL); a car whose script follows its path (Car_Generic01 / Obj_FollowPathLinked):
+//                 THUG2's Car_Generic01 on the same waypoints; the others standing, with their own trigger scripts.
+//                 Made when THAW makes them (CreatedAtStart, a node flag or a script's Create).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -113,12 +116,10 @@ script RailAccelerate2 {rate=0.05
 }
 `;
 
-// The game-mode flags (capture the flag, the lobby's team flags): THAW's are THUG2's own game objects (Type Flag_Red /
-// Flag_Red_Base..., gameobjects\flags\ models THUG2 has, a trigger script calling THUG2's Team_Flag) - kept, so that
-// THUG2's net\ctf.qb and SK4_Scripts' Create_Team_Flags / Team_Flag_Trigger find them by name (TRG_CTF_Red... -
-// thaw_levels.multiplayerNames takes the zone prefix off).
-const FLAG_MODELS = "gameobjects\\flags\\";
-const FLAG_KEYS = new Set(["Type", "model", "lod_dist1", "lod_dist2"].map(checksum));
+// A game object's keys kept with its model (round THAWALL): THAW's Type (the game-mode flags' Flag_Red / Flag_Red_Base...,
+// which THUG2's net\ctf.qb and SK4_Scripts' Create_Team_Flags / Team_Flag_Trigger find by name - TRG_CTF_Red... -
+// thaw_levels.multiplayerNames takes the zone prefix off), its suspend and LOD distances.
+const MODEL_OBJECT_KEYS = ["Type", "SuspendDistance", "lod_dist1", "lod_dist2"];
 
 const u32 = (b: Uint8Array, at = 0): number => unpackNumbers("<I", b, at)[0]!;
 const i32 = (b: Uint8Array, at = 0): number => unpackNumbers("<i", b, at)[0]!;
@@ -372,6 +373,7 @@ const OBJECT_KEYS = new Set(
         "skater_collision_assent",
         "skater_collision_radius",
         "LightGroup",
+        "BounceScript", // (THAW's plants: the script run as a rigid body bounces - rigidbody_component.cpp; portScripts)
     ].map(checksum),
 );
 const OBJECT_FLAGS = new Set(["CreatedAtStart", "AbsentInNetGames", "bouncy", "DieUponSettling"].map(checksum));
@@ -514,9 +516,13 @@ export class PortedNodes {
     // TP-71: nodes a THUGPRO script brings creates / kills by name (`Create name=X`): a ped or car not there at the
     // start is kept (made without CreatedAtStart), so the host's option toggles have the node to create
     readonly keepNamed = new Set<number>();
-    // PC-THAW-14: the models (lower case, as nodes name them) converted from THAW's own data\models
-    // (thaw_levels.convertThawModel): their Vehicles keep THAW's model and its rails
-    readonly thawModels = new Set<string>();
+    // PC-THAW-14: the models converted from THAW's own data\models (thaw_levels.convertThawModel): THAW's path (lower
+    // case, as nodes name them) -> the path THUG2's node names (round THAWALL: every model a node names)
+    readonly thawModels = new Map<string, string>();
+    // (round THAWALL) THAW's rigid-body profiles (data\pak\qb.pak's scripts\profile_levelobj.qb: each a structure with
+    // the prop's model and its rigid body's keys) by name: a GameObject naming one is a prop (propNode). Its model's
+    // sector and collision are put in the level's scene by thaw_levels (propGeometry) under the node's name.
+    propProfiles: ReadonlyMap<number, Struct> = new Map();
     // The collision objects (with faces) the source's scene has no sector for at all: a LevelObject of such a name is kept, its
     // collision alone (THUG2 makes a sector for each collision object that has none - engine_scene_sectors.cpp
     // add_collision_data - and a LevelObject's collision is its sector's, found by name: collision_component.cpp
@@ -667,48 +673,18 @@ export class PortedNodes {
         if (cls === "levelobject") return this.levelObject(node);
         if (cls === "gameobject") {
             const model = node.get("model");
-            if (
-                typeof model === "string" &&
-                model.toLowerCase().startsWith(FLAG_MODELS) &&
-                node.get("profile") === undefined &&
-                (this.assets === null || this.assets.modelExists(model))
-            ) {
-                this.count("game-mode flags");
-                return this.made(
-                    [
-                        ...this.base(node, "GameObject"),
-                        ...node.entries.filter(([k]) => k !== null && FLAG_KEYS.has(k.value)),
-                        ...this.flags(node, "CreatedAtStart", "AbsentInNetGames", "NeverSuspend"),
-                    ],
-                    node,
-                    scriptPort.OBJECT,
-                );
+            const profile = node.get("profile");
+            if (profile instanceof Name && this.propProfiles.has(profile.value)) return this.propNode(node);
+            const converted = typeof model === "string" ? this.thawModels.get(model.toLowerCase()) : undefined;
+            if (converted !== undefined) return this.modelObject(node, converted);
+            if (typeof model === "string" && model.toLowerCase() !== "none" && this.assets?.modelExists(model)) {
+                // (a node of THUGPRO's - TPN-THAW - naming a THUG2 model THAW hasn't)
+                return this.modelObject(node, model, "game objects with THUG2's model (THAW hasn't it)");
             }
-            if (
-                this.goalNodes.has(name.value) &&
-                typeof model === "string" &&
-                (this.assets === null || this.assets.modelExists(model))
-            ) {
-                // (TP-73: a pick-up of THUGPRO's goals - THUG2 has its model, the SKATE / COMBO letters; the goal
-                // makes it by name)
-                this.count("goal objects (THUGPRO's goals)");
-                const type = node.get("Type") ?? node.get("type");
-                return this.made(
-                    [
-                        ...this.base(node, "GameObject"),
-                        ...(type instanceof Name ? ([[key(this.names, "Type"), type]] as Entry[]) : []),
-                        [key(this.names, "model"), model],
-                        [key(this.names, "lod_dist1"), 400],
-                        [key(this.names, "lod_dist2"), 401],
-                        ...this.flags(node, "CreatedAtStart", "AbsentInNetGames"),
-                    ],
-                    node,
-                    scriptPort.OBJECT,
-                );
-            }
-            if (node.get("model") !== "none" || node.get("profile") !== undefined) {
-                // (a model, or a profile naming one: THAW's bouncy barricades, chairs...)
-                return this.leftOut("game objects with THAW models left out");
+            if (node.get("model") !== "none" || profile !== undefined) {
+                // (a model THAW's data\models hasn't, a profile not in its rigid-body table, or none at all: the
+                // nodes THUGPRO's edits made GameObjects - TP-5's class changes, Chicago's peds and points of interest)
+                return this.leftOut("game objects with no model THAW has");
             }
             this.count("script objects");
             return this.made(
@@ -807,7 +783,7 @@ export class PortedNodes {
         return links ? [[key(this.names, "Links"), links]] : [];
     }
 
-    levelObject(node: Struct): Struct {
+    levelObject(node: Struct, label: string | null = null): Struct {
         const name = (node.get("Name") as Name).value;
         if (!this.sectors.has(name) && !this.sectorless.has(name)) {
             // (THAW's bouncy props of the story's scene: not in the net scene)
@@ -834,7 +810,7 @@ export class PortedNodes {
         // (THAW's scripts kick its bouncy boxes - The Mall's Obj_Bouncy_Box_Low01:Rigidbody_Kick - and move its
         // movers - Obj_Skidmark_Grate01:Obj_MoveToRelPos: kept, checked as run by that object)
         this.objectContexts.set(name, node.hasFlag("bouncy") ? scriptPort.BOUNCY : scriptPort.OBJECT);
-        this.count(node.hasFlag("bouncy") ? "bouncy objects" : "moving objects");
+        this.count(label ?? (node.hasFlag("bouncy") ? "bouncy objects" : "moving objects"));
         return this.made(entries, node, scriptPort.OBJECT);
     }
 
@@ -955,55 +931,86 @@ export class PortedNodes {
         return false;
     }
 
+    // A Vehicle (round THAWALL: every one, made when THAW makes it - CreatedAtStart, its node flag or a script's
+    // Create - with THAW's own model). PC-THAW-14: THUG2's form of a mover with a model - car_add_components (ped.qb)
+    // gives it the model (its hierarchy: a car's body and wheels on THUG2's car skeleton, whose bones are THAW's car's -
+    // the same six names in the same order: THUG2's skeletons\car.ske.xbx), the model's collision, its node array, a
+    // rail manager for the model's rails and a skitch component for its hooks (NoRail / NoSkitch / NoCollision as THAW's
+    // node has them). THAW's own Type, skeleton, suspend and LOD distances. A car whose script drives it along its path
+    // gets THUG2's Car_Generic01 on those waypoints (CAR_DRIVE); the others keep their own trigger script (Skate
+    // Ranch's crane, Santa Monica's ferris cars - SM_FerrisWheelRotation locks them to the wheel: Obj_LockToObject).
     vehicle(node: Struct): Struct {
         const n = this.names;
-        if (!node.hasFlag("CreatedAtStart") && !this.keepNamed.has((node.get("Name") as Name).value))
-            return this.leftOut("cars not there at the start left out");
-        let model = node.get("model");
-        if (typeof model === "string" && this.thawModels.has(model.toLowerCase())) return this.thawModelVehicle(node);
-        if (!(typeof model === "string" && this.assets !== null && this.assets.modelExists(model))) {
-            model = pedsCars.FALLBACK_CAR;
+        const model = node.get("model");
+        if (typeof model !== "string") return this.leftOut("vehicles without a model");
+        let file = this.thawModels.get(model.toLowerCase());
+        // (a node of THUGPRO's - TPN-THAW - naming a THUG2 model THAW hasn't)
+        if (file === undefined && this.assets !== null && this.assets.modelExists(model)) {
+            file = model;
+            this.count("vehicles with THUG2's model (THAW hasn't it)");
         }
+        if (file === undefined) return this.leftOut("vehicles whose model neither game has");
+        const type = node.get("Type");
+        if (!n.has(checksum("Default"))) n.set(checksum("Default"), "Default");
         const trigger = node.get("TriggerScript");
         const links = this.waypointLinks(node);
         const driving = links !== null && trigger instanceof Name && this.moves(trigger.value);
-        const entries: Entry[] = [
-            ...this.base(node, "Vehicle"),
-            [key(n, "Type"), key(n, "Car")],
-            ...this.flags(node, "CreatedAtStart", "AbsentInNetGames"),
-            [key(n, "model"), model],
-            [key(n, "skeletonName"), key(n, "car")],
-            [key(n, "SuspendDistance"), 10000],
-            [key(n, "lod_dist1"), 400],
-            [key(n, "lod_dist2"), 401],
-        ];
-        if (driving) entries.push([key(n, "TriggerScript"), key(n, CAR_DRIVE)], [key(n, "Links"), links]);
-        this.count(driving ? "driving cars" : "parked cars");
-        return this.made(entries);
-    }
-
-    // PC-THAW-14: a Vehicle whose model is converted from THAW's own (Santa Monica's ferris cars): THUG2's form of a
-    // mover with rails - Barcelona's drawbridges, Class=Vehicle with a model and no skeleton; car_add_components (ped.qb)
-    // gives it the model's collision, its node array and a rail manager for the model's rails (NoRail / NoSkitch /
-    // NoCollision as THAW's node has them). THAW's own Type, suspend and LOD distances. Scripts may address it
-    // (THAW's SM_FerrisWheelRotation locks the cars to the wheel: Obj_LockToObject, a lockobj member).
-    thawModelVehicle(node: Struct): Struct {
-        const n = this.names;
-        const type = node.get("Type");
-        if (!n.has(checksum("Default"))) n.set(checksum("Default"), "Default");
+        const skeleton = node.get("skeletonName");
         const entries: Entry[] = [
             ...this.base(node, "Vehicle"),
             [key(n, "Type"), type instanceof Name ? type : key(n, "Default")],
             ...this.flags(node, "CreatedAtStart", "AbsentInNetGames", "NoSkitch", "NoRail", "NoCollision"),
-            [key(n, "model"), node.get("model")!],
+            [key(n, "model"), file],
+            ...(skeleton instanceof Name ? ([[key(n, "skeletonName"), skeleton]] as Entry[]) : []),
         ];
         for (const k of ["SuspendDistance", "lod_dist1", "lod_dist2"]) {
             const value = node.get(k);
             if (value !== undefined) entries.push([key(n, k), value]);
         }
+        if (driving) {
+            entries.push([key(n, "TriggerScript"), key(n, CAR_DRIVE)], [key(n, "Links"), links]);
+            this.count("driving cars");
+            return this.made(entries);
+        }
         this.objectContexts.set((node.get("Name") as Name).value, scriptPort.VEHICLE);
-        this.count("vehicles with THAW's own model");
-        return this.made(entries, node, scriptPort.VEHICLE);
+        this.count(node.hasFlag("CreatedAtStart") ? "standing vehicles" : "vehicles made later (a flag or a script)");
+        return this.made([...entries, ...this.links(node)], node, scriptPort.VEHICLE);
+    }
+
+    // (round THAWALL) A game object with a model: THAW's own converted (PC-THAW-14; `file` the path THUG2's node names),
+    // its Type, flags, suspend / LOD distances, links and trigger script; made when THAW makes it (most are made by
+    // THAW's goals - letters, tapes, icons - or the game modes - CTF flags -: not at the start).
+    modelObject(node: Struct, file: string, label = "game objects with THAW's own model"): Struct {
+        const n = this.names;
+        const entries: Entry[] = [
+            ...this.base(node, "GameObject"),
+            ...MODEL_OBJECT_KEYS.flatMap((k): Entry[] => {
+                const value = node.get(k);
+                return value === undefined ? [] : [[key(n, k), value]];
+            }),
+            [key(n, "model"), file],
+            ...this.flags(node, "CreatedAtStart", "AbsentInNetGames", "NeverSuspend"),
+            ...this.links(node),
+        ];
+        this.objectContexts.set((node.get("Name") as Name).value, scriptPort.OBJECT);
+        this.count(label);
+        return this.made(entries, node, scriptPort.OBJECT);
+    }
+
+    // (round THAWALL) A THAW prop: a GameObject whose profile is one of THAW's rigid bodies (propProfiles). THAW builds it
+    // from the profile (the model and the rigid body's keys: contacts, centre of mass, coefficients, sound type, bounce
+    // script); THUG2's form of the same object is a bouncy LevelObject - its sector and collision in their own space,
+    // named as the node (thaw_levels propGeometry puts the profile's model there) - with those keys. The node's own
+    // entries (Pos, Angles, Name, flags) over the profile's.
+    propNode(node: Struct): Struct {
+        const profile = this.propProfiles.get((node.get("profile") as Name).value)!;
+        const own = new Set(node.entries.flatMap(([k]) => (k === null ? [] : [k.value])));
+        const merged = new Struct([
+            ...node.entries.filter(([k]) => k === null || k.value !== checksum("Class")),
+            [key(this.names, "Class"), key(this.names, "LevelObject")],
+            ...profile.entries.filter(([k]) => k === null || !own.has(k.value)),
+        ]);
+        return this.levelObject(merged, "props (THAW's rigid-body profiles)");
     }
 }
 
@@ -1227,6 +1234,11 @@ export function portScripts(
     }
     for (const [, script, context] of made.triggers) roots.push([script, context]);
     for (const script of modelRoots) roots.push([script, SKATER]);
+    // (round THAWALL: a rigid body's BounceScript - THAW's plants - run by the object as it bounces)
+    for (const node of converted) {
+        const script = node.get("BounceScript");
+        if (script instanceof Name) roots.push([script.value, scriptPort.BOUNCY]);
+    }
     // The waypoints' SpawnObjScript (round FIX2): kept for the scripts that can run for the objects walking the path -
     // THUG2's own (Car_Accel01) or brought along here - and taken off the others
     const usable = (script: number, context: Context): boolean =>
@@ -1249,11 +1261,20 @@ export function portScripts(
     }
     const available = (script: number): boolean => out.has(script) || thug2.scripts.has(script) || provided.has(script);
     let dropped = 0;
+    let bounceDropped = 0;
     for (const node of converted) {
         const script = node.get("TriggerScript");
         if (script instanceof Name && !available(script.value)) {
             node.remove("TriggerScript");
             dropped += 1;
+        }
+        const onBounce = node.get("BounceScript");
+        if (onBounce instanceof Name && !available(onBounce.value)) {
+            // (THAW's are its scripts\fx\bouncy_fx.qb's particle bursts - dirthit02: CreateFlexibleParticleSystem with
+            // THAW's particle_data.qb parameters - not brought: THAW's particle parameters aren't checked against THUG2's)
+            node.remove("BounceScript");
+            recordDrop("free skate nodes", "BounceScript (a rigid body's bounce script) not brought");
+            bounceDropped += 1;
         }
     }
     const trigger = checksum("TriggerScript");
@@ -1273,7 +1294,9 @@ export function portScripts(
     const bytes = [...out.values()].reduce((s, code) => s + code.length, 0);
     const leftOutTotal = [...tr.leftOut.values()].reduce((s, n) => s + n, 0);
     const report =
-        `scripts: ${out.size} brought along (${bytes} bytes), ${dropped} trigger scripts not; made ${valueText(counts)}; ` +
+        `scripts: ${out.size} brought along (${bytes} bytes), ${dropped} trigger scripts not` +
+        (bounceDropped ? `, ${bounceDropped} bounce scripts not` : "") +
+        `; made ${valueText(counts)}; ` +
         `left out ${leftOutTotal} statements: ${worst
             .slice(0, 12)
             .map(([reason, n]) => `${reason} x${n}`)

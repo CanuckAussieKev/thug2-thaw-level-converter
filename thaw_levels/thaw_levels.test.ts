@@ -17,6 +17,7 @@ import {
     applyNodeFlags,
     applySpawns,
     COMPAT,
+    convertScene,
     copyCol,
     editsFor,
     keptNode,
@@ -586,4 +587,143 @@ test("COMMAND_ALIASES: THAW's names THUG2 hasn't, for commands THUG2 has (round 
         assert.ok(!thug2.has(thaw.toLowerCase()), thaw);
         assert.ok(thug2.has(own.toLowerCase()), own);
     }
+});
+
+test("a model's hierarchy (THAW's cars) kept as THUG2's: each sector on the bone of its hierarchy object (round THAWALL)", () => {
+    // Read by hand: THAW's data\models\Veh\veh_cop\veh_cop.mdl.wpc - scene header +0x54: 6 hierarchy objects at +0x78
+    // (0xAC); object 0 the shadow 0x92E19120 (parent index 0xFFFF), object 2 the wheel 0x6E2F434E (parent the shadow).
+    // THUG2's own Models\veh\veh_cop\veh_cop.mdl.xbx has the same 0x50-byte objects after its sectors.
+    const object = (name: number, parent: number, parentIndex: number, index: number): Buffer => {
+        const b = Buffer.alloc(0x50);
+        b.writeUInt32LE(name, 0);
+        b.writeUInt32LE(parent, 4);
+        b.writeUInt16LE(parentIndex, 8);
+        b.writeUInt16LE(index, 10);
+        for (const k of [0, 5, 10, 15]) b.writeFloatLE(1.0, 16 + 4 * k);
+        return b;
+    };
+    const hierarchy = Buffer.concat([object(0x92e19120, 0, 0xffff, 0), object(0x6e2f434e, 0x92e19120, 0, 1)]);
+    const strip = [0, 1, 2];
+    const vertices = Buffer.alloc(3 * 20);
+    vertices.writeFloatLE(1.0, 20);
+    vertices.writeFloatLE(1.0, 40 + 8);
+    const mesh = {
+        sphere: [0, 0, 0, 1],
+        material: 7,
+        stride: 20,
+        fvf: 0x102,
+        vertexCount: 3,
+        vertices,
+        buffers: 1,
+        strip,
+    };
+    const material = {
+        checksum: 7,
+        nameChecksum: 7,
+        doubleSided: 0,
+        alphaCutoff: 0,
+        zBias: 0,
+        drawOrder: 0,
+        passes: [
+            {
+                flags: 0,
+                texture: 0,
+                color: [0.5, 0.5, 0.5, 0.5],
+                blend: 0,
+                address: [0, 0],
+                envTiling: [0, 0],
+                filtering: 0,
+            },
+        ],
+    };
+    const sector = (c: number) => ({ checksum: c, flags: 0, bbox: [0, 0, 0, 1, 1, 1], meshes: [mesh] });
+    const scene = convertScene(
+        { materials: [material], sectors: [sector(0x6e2f434e), sector(0x92e19120), sector(0x1234)], hierarchy },
+        [],
+    );
+    assert.deepEqual(
+        scene.sectors.map((x) => x.bone),
+        [1, 0, -1],
+    );
+    assert.equal(scene.hierarchyCount, 2);
+    assert.ok(scene.tail.equals(hierarchy));
+    // (a level's scene: none)
+    const level = convertScene({ materials: [material], sectors: [sector(0x1234)] }, []);
+    assert.equal(level.hierarchyCount, 0);
+    assert.equal(level.tail.length, 0);
+});
+
+test("THAW's props (rigid-body profiles) are bouncy LevelObjects with the profile's keys; cars keep THAW's model and are made when THAW makes them (round THAWALL)", () => {
+    // Read by hand: THAW's qb.pak scripts\profile_levelobj.qb Chair_Iron_01 = {model="Props\\Chair_Iron_01\\
+    // Chair_Iron_01.mdl" CollisionMode=Geometry contacts=[...] center_of_mass=(0, 32, -10) coeff_restitution=0.5 ...
+    // SoundType=chair_iron}; its nodes in Z_HO / Z_BH... {Class=GameObject Type=Chair_Iron_01 profile=Chair_Iron_01
+    // CreatedAtStart AbsentInNetGames bouncy}. Z_DN's Z_DN_Z_DT_Veh_Cars02 {Class=Vehicle Type=Commander
+    // model="veh\\veh_commander\\veh_commander.mdl" skeletonName=car CreatedAtStart}.
+    const names = new Map<number, string>();
+    const n = (t: string): Name => {
+        names.set(checksum(t), t);
+        return new Name(checksum(t));
+    };
+    const chair = new Struct([
+        [n("Pos"), new Vector("vector", [10, 0, 10])],
+        [n("Name"), n("Z_HO_Chair01")],
+        [n("Class"), n("GameObject")],
+        [n("Type"), n("Chair_Iron_01")],
+        [n("profile"), n("Chair_Iron_01")],
+        [null, n("CreatedAtStart")],
+        [null, n("AbsentInNetGames")],
+        [null, n("bouncy")],
+    ]);
+    const profile = new Struct([
+        [n("model"), "Props\\Chair_Iron_01\\Chair_Iron_01.mdl"],
+        [n("CollisionMode"), n("Geometry")],
+        [n("center_of_mass"), new Vector("vector", [0, 32, -10])],
+        [n("coeff_restitution"), new Float(0.5)],
+    ]);
+    const later = new Struct([
+        [n("Pos"), new Vector("vector", [0, 0, 0])],
+        [n("Name"), n("Z_SR_Crane")],
+        [n("Class"), n("Vehicle")],
+        [n("Type"), n("Default")],
+        [n("model"), "veh\\SR\\veh_crane_top\\veh_crane_top.mdl"],
+    ]);
+    const car = new Struct([
+        [n("Pos"), new Vector("vector", [0, 0, 0])],
+        [n("Name"), n("Z_DN_Car")],
+        [n("Class"), n("Vehicle")],
+        [n("Type"), n("Commander")],
+        [n("model"), "veh\\veh_commander\\veh_commander.mdl"],
+        [n("skeletonName"), n("car")],
+        [null, n("CreatedAtStart")],
+    ]);
+    const made = new PortedNodes(
+        [chair, later, car],
+        names,
+        new Set([checksum("Z_HO_Chair01")]),
+        new Set([checksum("Z_HO_Chair01")]),
+        [],
+        {} as scriptPort.Thug2,
+        null,
+    );
+    made.propProfiles = new Map([[checksum("Chair_Iron_01"), profile]]);
+    made.thawModels.set("veh\\veh_commander\\veh_commander.mdl", "thaw\\veh\\veh_commander\\thaw_veh_commander.mdl");
+    made.thawModels.set(
+        "veh\\sr\\veh_crane_top\\veh_crane_top.mdl",
+        "thaw\\veh\\sr\\veh_crane_top\\thaw_veh_crane_top.mdl",
+    );
+    const prop = made.convert(chair)!;
+    assert.equal((prop.get("Class") as Name).value, checksum("LevelObject"));
+    assert.ok(prop.hasFlag("bouncy") && prop.hasFlag("CreatedAtStart") && prop.hasFlag("AbsentInNetGames"));
+    assert.equal((prop.get("CollisionMode") as Name).value, checksum("Geometry"));
+    assert.ok(prop.get("center_of_mass") instanceof Vector);
+    assert.equal(prop.get("profile"), undefined);
+    assert.ok(made.local.has(checksum("Z_HO_Chair01")));
+    const crane = made.convert(later)!;
+    assert.equal((crane.get("Class") as Name).value, checksum("Vehicle"));
+    assert.equal(crane.get("model"), "thaw\\veh\\sr\\veh_crane_top\\thaw_veh_crane_top.mdl");
+    assert.ok(!crane.hasFlag("CreatedAtStart")); // (made by its node flag or a script, as in THAW)
+    const commander = made.convert(car)!;
+    assert.equal(commander.get("model"), "thaw\\veh\\veh_commander\\thaw_veh_commander.mdl");
+    assert.equal((commander.get("skeletonName") as Name).value, checksum("car"));
+    assert.equal((commander.get("Type") as Name).value, checksum("Commander"));
 });

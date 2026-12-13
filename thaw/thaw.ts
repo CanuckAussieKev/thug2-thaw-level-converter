@@ -582,6 +582,22 @@ export interface GeomSector {
 export interface Geom {
     materials: GeomMaterial[];
     sectors: GeomSector[];
+    // A model's hierarchy (its cars': the body, the shadow and four wheels): HIERARCHY_SIZE-byte objects - checksum,
+    // parent checksum, u16 parent index (0xFFFF: none), u16 index, 4 bytes, a 4x4 matrix - byte for byte THUG2's own
+    // model hierarchy (THUG2's Models\veh\veh_cop\veh_cop.mdl.xbx after its sectors; round THAWALL). Empty in levels.
+    hierarchy?: Buffer;
+}
+
+export const HIERARCHY_SIZE = 0x50;
+const SCENE_HIERARCHY_COUNT = 0x54; // i32, in the scene header
+const SCENE_HIERARCHY_AT = 0x78; // u32 from the scene header, 0xFFFFFFFF: none
+
+// A hierarchy object's checksum (the sector it moves) and index.
+export function hierarchyObjects(hierarchy: Buffer): { checksum: number; index: number }[] {
+    const out: { checksum: number; index: number }[] = [];
+    for (let at = 0; at + HIERARCHY_SIZE <= hierarchy.length; at += HIERARCHY_SIZE)
+        out.push({ checksum: hierarchy.readUInt32LE(at), index: hierarchy.readUInt16LE(at + 10) });
+    return out;
 }
 
 function byteAt(data: Buffer, at: number): number {
@@ -654,6 +670,18 @@ export function readGeom(input: Uint8Array, name = "geom"): Geom {
     sectorsAt += s;
     nodesAt += s;
     meshesAt += s;
+    const objects = data.readInt32LE(s + SCENE_HIERARCHY_COUNT);
+    const hierarchy =
+        objects > 0
+            ? Buffer.from(
+                  data.subarray(
+                      s + u32(s + SCENE_HIERARCHY_AT),
+                      s + u32(s + SCENE_HIERARCHY_AT) + HIERARCHY_SIZE * objects,
+                  ),
+              )
+            : Buffer.alloc(0);
+    if (hierarchy.length !== HIERARCHY_SIZE * Math.max(objects, 0))
+        throw new FormatError(`${name}: ${objects} hierarchy objects past the file's end`);
     const sectors: GeomSector[] = [];
     const meshCounts: number[] = [];
     for (let i = 0; i < sectorCount; i++) {
@@ -718,5 +746,5 @@ export function readGeom(input: Uint8Array, name = "geom"): Geom {
     if (at !== data.length && (data.length - at >= 32 || data.subarray(at).some((b) => b !== 0xaa))) {
         throw new FormatError(`${name}: stopped at 0x${hex(at)} of 0x${hex(data.length)}`);
     }
-    return { materials, sectors };
+    return { materials, sectors, hierarchy };
 }
