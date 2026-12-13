@@ -27,7 +27,7 @@
 //   LifeNode      THAW's ambient ped spots (ProfileName, Num_Objects): a standing ped of THAW's profile each.
 //   Vehicle       THAW's own model (thaw_levels convertThawModel: its hierarchy - body, wheels -, rails and skitch
 //                 hooks; round THAWALL); a car whose script follows its path (Car_Generic01 / Obj_FollowPathLinked):
-//                 THUG2's Car_Generic01 on the same waypoints; the others standing, with their own trigger scripts.
+//                 THAW's own Car_Generic01 (THAW_Car_Generic01, round THAW2) on the same waypoints; the others standing, with their own trigger scripts.
 //                 Made when THAW makes them (CreatedAtStart, a node flag or a script's Create).
 
 import * as fs from "node:fs";
@@ -48,19 +48,51 @@ import { encodeLatin1, hex8, valueText } from "thug2-level-converter-core/lib/te
 import * as thaw from "./thaw.ts";
 import * as thawPeds from "./thaw_peds.ts";
 
-// THAW's game script files brought along (besides the level's own): the gap helpers (Gap_Gen_Rail...).
-export const GLOBAL_SOURCES = ["scripts\\game\\misc\\gap_scripts.qb"];
+// THAW's game script files brought along (besides the level's own): the gap helpers (Gap_Gen_Rail...), and (round
+// THAW2) THAW's car scripts - Car_Generic01 and what it runs - under OWN_PREFIX (OWN_SOURCES: every script the file
+// defines renamed, at its definition and wherever the file names it - THUG2 has scripts of the same names, its own).
+export const OWN_SOURCES = ["scripts\\game\\misc\\sk4_scripts.qb"];
+export const OWN_PREFIX = "THAW_";
+// (round THAW2: the rigid bodies' bounce bursts - bouncy_fx.qb's dirthit01 / dirthit02, THUG2's own
+// CreateFlexibleParticleSystem with THAW's particle_data.qb parameters and emit scripts - THUG2 has none of those names)
+export const GLOBAL_SOURCES = [
+    "scripts\\game\\misc\\gap_scripts.qb",
+    "scripts\\fx\\bouncy_fx.qb",
+    "scripts\\fx\\particle_data.qb",
+    ...OWN_SOURCES,
+];
 export const LEVEL = "level";
+
+// The scripts a particle system's parameters name (a brought global's emitScript / updateScript - THUG2's flexible
+// particle component runs them: src/engine/objects/flexible_particle.h configure_from_data) that THUG2 hasn't.
+export function particleScripts(
+    used: Iterable<number>,
+    globals: ReadonlyMap<number, QbValue>,
+    names: Map<number, string>,
+    thug2: scriptPort.Thug2,
+): number[] {
+    const keys = new Set(["emitscript", "updatescript"]);
+    const out = new Set<number>();
+    for (const g of used) {
+        const value = globals.get(g);
+        if (!(value instanceof Struct)) continue;
+        for (const [k, v] of value.entries) {
+            if (k === null || !(v instanceof Name) || !keys.has((names.get(k.value) ?? "").toLowerCase())) continue;
+            if (!thug2.scripts.has(v.value)) out.add(v.value);
+        }
+    }
+    return [...out].sort((a, b) => a - b);
+}
 
 // The made nodes' trigger scripts (THUG2's own ped AI and cars), in every converted level's .qb.
 export const PED_WALK = "thaw_ped_walk";
 export const PED_STAND = "thaw_ped_stand";
 export const PED_SKATE = "thaw_ped_skate"; // (a skating ped: THUG2's own skater ped AI - its levels' Ped_InitAI skater)
-export const CAR_DRIVE = "thaw_car_drive";
+// A driving car's trigger script: THAW's own Car_Generic01 (sk4_scripts.qb), brought under OWN_PREFIX.
+export const CAR_DRIVE = `${OWN_PREFIX}Car_Generic01`;
 export const MADE_SCRIPTS =
     `script ${PED_WALK} {\n    Ped_InitAI \n}\nscript ${PED_STAND} {\n    Ped_InitAI stand \n}\n` +
-    `script ${PED_SKATE} {\n    Ped_InitAI skater \n}\n` +
-    `script ${CAR_DRIVE} {\n    Car_Generic01 \n}\n`;
+    `script ${PED_SKATE} {\n    Ped_InitAI skater \n}\n`;
 // A skating ped's waypoints keep the keys the source has (THUG2's ped AI reads them: PedType=Skate, SkateAction, the
 // jump and spin keys - src/game/world/ped_logic_path.cpp:42-98, 297-406, 690-700): Type, PedType, Priority,
 // ContinueWeight, SkateAction, JumpHeight, SpinAngle, SpinDirection and the flags Continue, JumpToNextNode,
@@ -322,10 +354,28 @@ export class ThawSource {
     readonly scripts = new Map<number, Tok[]>();
     readonly globals: Map<number, QbValue>;
 
-    constructor(q: thaw.QbItems, label: string, names: Map<number, string>) {
+    // `prefix`: every script the file defines is the prefixed name's (its definition and its names in the file).
+    constructor(q: thaw.QbItems, label: string, names: Map<number, string>, prefix = "") {
         this.label = label;
+        const renamed = new Map<number, number>();
+        if (prefix) {
+            for (const [name] of q.scriptData) {
+                const text = names.get(name);
+                if (text === undefined) throw new FormatError(`${q.name}: script ${hex8(name)} has no name to prefix`);
+                renamed.set(name, checksum(prefix + text));
+                setDefault(names, checksum(prefix + text), prefix + text);
+            }
+        }
         for (const [name, body] of q.scriptData) {
-            this.scripts.set(name, scriptToks(body, names, `${q.name}: ${names.get(name) ?? hex8(name)}`, q.order));
+            const toks = scriptToks(body, names, `${q.name}: ${names.get(name) ?? hex8(name)}`, q.order);
+            this.scripts.set(
+                renamed.get(name) ?? name,
+                prefix
+                    ? toks.map((t) =>
+                          t.t === 0x16 && renamed.has(t.name()!) ? scriptPort.nameTok(renamed.get(t.name()!)!, t.i) : t,
+                      )
+                    : toks,
+            );
         }
         this.globals = new Map(q.globals.map(([key, value]) => [key.value, plain(value)]));
     }
@@ -337,8 +387,10 @@ export function globalSources(qbPak: string, names: Map<number, string>): ThawSo
     for (const [entry, data] of thaw.pakFiles(qbPak)) {
         if (!entry.path) continue;
         const label = entry.path.toLowerCase().replaceAll(".wpc", "");
-        if (GLOBAL_SOURCES.includes(label))
-            out.push(new ThawSource(new thaw.QbItems(data, entry.path, names), label, names));
+        if (GLOBAL_SOURCES.includes(label)) {
+            const prefix = OWN_SOURCES.includes(label) ? OWN_PREFIX : "";
+            out.push(new ThawSource(new thaw.QbItems(data, entry.path, names), label, names, prefix));
+        }
     }
     return out;
 }
@@ -997,7 +1049,7 @@ export class PortedNodes {
     // the same six names in the same order: THUG2's skeletons\car.ske.xbx), the model's collision, its node array, a
     // rail manager for the model's rails and a skitch component for its hooks (NoRail / NoSkitch / NoCollision as THAW's
     // node has them). THAW's own Type, skeleton, suspend and LOD distances. A car whose script drives it along its path
-    // gets THUG2's Car_Generic01 on those waypoints (CAR_DRIVE); the others keep their own trigger script (Skate
+    // gets THAW's own Car_Generic01 on those waypoints (CAR_DRIVE, round THAW2 - was THUG2's); the others keep their own trigger script (Skate
     // Ranch's crane, Santa Monica's ferris cars - SM_FerrisWheelRotation locks them to the wheel: Obj_LockToObject).
     vehicle(node: Struct): Struct {
         const n = this.names;
@@ -1030,6 +1082,10 @@ export class PortedNodes {
         if (driving) {
             entries.push([key(n, "TriggerScript"), key(n, CAR_DRIVE)], [key(n, "Links"), links]);
             this.count("driving cars");
+            const name = (node.get("Name") as Name).value;
+            this.objectContexts.set(name, scriptPort.VEHICLE);
+            this.triggers.push([name, checksum(CAR_DRIVE), scriptPort.VEHICLE]);
+            this.scripts.add(checksum(CAR_DRIVE));
             return this.made(entries);
         }
         this.objectContexts.set((node.get("Name") as Name).value, scriptPort.VEHICLE);
@@ -1275,7 +1331,8 @@ export function portScripts(
         proximInside: true,
         // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects that
         // run them the component)
-        components: { [scriptPort.OBJECT]: ["stream"] },
+        // (round THAW2: a brought particle system's scripts - particleScripts - run by its flexible particle object)
+        components: { [scriptPort.OBJECT]: ["stream"], [scriptPort.ANY_OBJECT]: ["flexibleparticle"] },
     });
     for (const node of converted) {
         const name = node.get("Name");
@@ -1308,7 +1365,12 @@ export function portScripts(
     const spawnsDropped = pathSpawns.dropSpawns(spawns);
     made.counts.set("waypoint scripts kept (SpawnObjScript)", spawns.kept);
     made.counts.set("waypoint scripts nothing can run (taken off)", spawnsDropped);
-    const out = tr.run(roots);
+    let out = tr.run(roots);
+    // (round THAW2) The particle systems the brought scripts make (CreateFlexibleParticleSystem params_Script=<THAW's
+    // parameters>): their emit / update scripts, run by the particle object, brought too
+    const particles = particleScripts(tr.usedGlobals, tr.globals, names, thug2);
+    if (particles.length)
+        out = tr.run([...roots, ...particles.map((p): [number, Context] => [p, scriptPort.ANY_OBJECT])]);
     // (checked: no brought script names a collision-only geometry node anywhere - default parameters included)
     for (const [script, code] of out) {
         for (const [t, p] of scriptPort.plainTokens(code)) {
@@ -1331,7 +1393,7 @@ export function portScripts(
         const onBounce = node.get("BounceScript");
         if (onBounce instanceof Name && !available(onBounce.value)) {
             // (THAW's are its scripts\fx\bouncy_fx.qb's particle bursts - dirthit02: CreateFlexibleParticleSystem with
-            // THAW's particle_data.qb parameters - not brought: THAW's particle parameters aren't checked against THUG2's)
+            // THAW's particle_data.qb parameters -, brought since round THAW2: one that isn't is a script left out)
             node.remove("BounceScript");
             recordDrop("free skate nodes", "BounceScript (a rigid body's bounce script) not brought");
             bounceDropped += 1;

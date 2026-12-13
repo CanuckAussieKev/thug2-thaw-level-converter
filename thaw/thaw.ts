@@ -727,9 +727,16 @@ export function readGeom(input: Uint8Array, name = "geom"): Geom {
                 if (!(sec.flags & SEC_COLOR_WIBBLE) || buffers.length === 2) break;
             }
             at = (at + 3) & ~3;
-            if (u32(at) !== 2 * indices) {
+            // (round THAW2: a skin's index buffer size may count zero padding past the mesh's strip - one of THAW's
+            // people's parts, Ped_Chinatown1: 1674 bytes for its 835 indices; the next mesh's 0x80 zero bytes start
+            // after the strip, as for the others)
+            const stored = u32(at);
+            if (
+                stored < 2 * indices ||
+                (stored > 2 * indices && !data.subarray(at + 4 + 2 * indices, at + 4 + stored).every((b) => b === 0))
+            ) {
                 throw new FormatError(
-                    `${name}: mesh ${index - 1}: ${u32(at)} index bytes at 0x${hex(at)}, not ${2 * indices}`,
+                    `${name}: mesh ${index - 1}: ${stored} index bytes at 0x${hex(at)}, not ${2 * indices}`,
                 );
             }
             const strip = unpackNumbers(`<${indices}H`, data, at + 4);
