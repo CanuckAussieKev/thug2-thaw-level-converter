@@ -75,12 +75,23 @@ header is off) and scenes (read and converted).
 - `node thaw_levels/thugpro_compare.ts` compares the converted levels with an installed THUGPRO's (read only): node positions, crowns,
   multiplayer restarts, game-mode nodes, collision faces unreachable through their BSP trees
   (`thug2-level-converter-core/level_port/col_check.ts`).
-- THAW's own models of the Vehicles the register lists (PC-THAW-14: Santa Monica's ferris car) from `data\models`:
-  `<staging>\models\<path>.mdl.xbx / .tex.xbx / .col.xbx / .qb` (scene, textures, collision, the rails of its node
-  array), copied into the overlay by make_menu_level. Santa Monica's wheel turns as in THAW and carries the cars
-  upright with their rails (THAW's `Obj_LockToObject ... no_rotate`, which our lockobj component now supports);
-  TP-8's static ferris rails only in network games (PC-THAW-15). THAW's `ZoneLoadedAndParsed <zone>` is true (a
-  converted level is one zone, loaded before its scripts run).
+- THAW's own models (PC-THAW-14, round THAWALL: every model a Vehicle or GameObject node names, not a list) from
+  `data\models`: `<staging>\models\thaw\<THAW's folders>\thaw_<stem>.mdl.xbx / .tex.xbx / .col.xbx / .qb` (scene with
+  the model's hierarchy - a car's body, shadow and four wheels, on THUG2's car skeleton, whose six bones are THAW's
+  car's -, textures, collision, the node array's rails and skitch hooks), copied into the overlay by make_menu_level. A
+  folder and file name of their own: THAW's cars have THUG2's names (veh_cop...) and a model's node array is a global
+  named after its file. Cars keep THAW's model, Type, skeleton and suspend / LOD distances and are made when THAW makes
+  them (at the start, by a node flag or by a script's Create); a car whose script drives it along its path runs THUG2's
+  Car_Generic01 on those waypoints, the others keep their own trigger script (Skate Ranch's crane, Santa Monica's ferris
+  cars - the wheel turns as in THAW and carries the cars upright with their rails: `Obj_LockToObject ... no_rotate`;
+  TP-8's static ferris rails only in network games, PC-THAW-15). Game objects with a model (goal letters, CTF flags,
+  arrows, tapes, the classic icon) keep THAW's model and are made when THAW makes them (mostly by its goals and game
+  modes). `node thaw_levels/node_inventory.ts` counts what THAW's levels place, by class, model kind and how it is made.
+- THAW's props (round THAWALL): a GameObject whose `profile` is one of THAW's rigid bodies (`scripts\profile_levelobj.qb`:
+  chairs, tables, barrels, AC units, plants, barricades... 198 in 6 areas) is THUG2's form of the same object, a bouncy
+  LevelObject with the profile's keys (contacts, centre of mass, coefficients, sound type); the profile's model is put
+  in the level's scene and collision under the node's name (a LevelObject's model is its sector). Its BounceScript
+  (THAW's particle bursts) is not brought: THAW's particle parameters aren't checked against THUG2's.
 - Commands THAW calls by another name: `IsInNodeArray` is THAW's second name of `NodeExists` (one function in THAW's
   command table; THUG2's NodeExists does the same) and is written as NodeExists (`COMMAND_ALIASES`,
   thaw/thaw_scripts.ts) - Downtown's metro boards are put back as the skater leaves.
