@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import type * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
+import { CFUNC_NAMES } from "thug2-level-converter-core/level_port/thug2_cfuncs.ts";
 import type * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import { zfightGates } from "thug2-level-converter-core/level_port/zfight_gate.ts";
 import { Float, formatG } from "thug2-level-converter-core/lib/numbers.ts";
 import { pack } from "thug2-level-converter-core/lib/struct.ts";
 import { splitLines, splitWords, titleCase } from "thug2-level-converter-core/lib/text.ts";
 import { inlineStruct, statements, tokens } from "../thaw/thaw.ts";
-import { PED_SKATE, PortedNodes, RAIL_SCRIPTS, scriptToks } from "../thaw/thaw_scripts.ts";
+import { COMMAND_ALIASES, PED_SKATE, PortedNodes, RAIL_SCRIPTS, scriptToks } from "../thaw/thaw_scripts.ts";
 import {
     applyNodeFlags,
     applySpawns,
@@ -577,4 +578,12 @@ test("a skating ped keeps its path's PedType=Skate and trick keys; a walking ped
     // a walker's path: Walk, no trick keys
     assert.equal((walk.get("PedType") as Name).value, checksum("Walk"));
     assert.equal(walk.get("SkateAction"), undefined);
+});
+
+test("COMMAND_ALIASES: THAW's names THUG2 hasn't, for commands THUG2 has (round THAWPROX2)", () => {
+    const thug2 = new Set(CFUNC_NAMES.map((n) => n.toLowerCase()));
+    for (const [thaw, own] of COMMAND_ALIASES) {
+        assert.ok(!thug2.has(thaw.toLowerCase()), thaw);
+        assert.ok(thug2.has(own.toLowerCase()), own);
+    }
 });

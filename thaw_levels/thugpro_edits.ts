@@ -344,6 +344,36 @@ export function applyGeometryEdits(
 
 // --- nodes (TP-5 moves / renames, TP-6 flags, TP-7 removed, TP-8 added) -------------------------------------------
 
+// (round THAWPROX2) THUGPRO's edits are a network-games split: network games get THUGPRO's level, offline games keep
+// THAW's. A node AbsentInNetGames (once TP-6's flags are on it) is never made in a network game - THUG2's
+// Skate::should_be_absent (0x00565BB0), asked by every Create and by the node array's set-up - so TP-6 putting
+// CreatedAtStart on it or taking it off changes only offline games (and split screen): THAW's CreatedAtStart is kept
+// there (Vans Park's elevator / bathroom doors, peds, particles, traffic: 125 of TP-6's 216 removals). Its
+// AbsentInNetGames edit, its other keys and flags, and a CreatedAtStart edit on a node present in network games stay
+// THUGPRO's everywhere; restarts follow THUGPRO in every mode (the user, 2026-12-08), so their flags are left to TP-6.
+const CREATED_AT_START = checksum("CreatedAtStart");
+const ABSENT_IN_NET_GAMES = checksum("AbsentInNetGames");
+const RESTART = checksum("Restart");
+export function netGamesOnly(
+    f: FlagEdit,
+    node: Struct,
+): { add: readonly string[]; remove: readonly string[]; offline: "removed" | "added" | null } {
+    const add = f.add ?? [];
+    const remove = f.remove ?? [];
+    const is = (list: readonly string[], flag: number) => list.some((t) => checksum(t) === flag);
+    const absent =
+        is(add, ABSENT_IN_NET_GAMES) || (node.hasFlag("AbsentInNetGames") && !is(remove, ABSENT_IN_NET_GAMES));
+    const cls = node.get("Class");
+    const restart = cls instanceof Name && cls.value === RESTART;
+    if (!absent || restart || !(is(add, CREATED_AT_START) || is(remove, CREATED_AT_START)))
+        return { add, remove, offline: null };
+    return {
+        add: add.filter((t) => checksum(t) !== CREATED_AT_START),
+        remove: remove.filter((t) => checksum(t) !== CREATED_AT_START),
+        offline: is(remove, CREATED_AT_START) ? "removed" : "added",
+    };
+}
+
 // The zone's node array (THAW's, includes expanded, the game-mode names already ours) with THUGPRO's node edits; a new
 // array (the same nodes, changed in place; removed ones placeholders; added ones at the end).
 export function applyNodeEdits(
@@ -396,10 +426,14 @@ export function applyNodeEdits(
             }
         }
     }
+    const offlineKept = { removed: 0, added: 0 };
     for (const f of edits.flags) {
         const n = find(f.node, "TP-6");
-        for (const flag of f.remove ?? []) n.removeFlag(flag);
-        for (const flag of f.add ?? []) if (!n.hasFlag(flag)) n.entries.push([null, key(flag)]);
+        const { add, remove, offline } = netGamesOnly(f, n);
+        if (offline === "removed") offlineKept.removed += 1;
+        if (offline === "added") offlineKept.added += 1;
+        for (const flag of remove) n.removeFlag(flag);
+        for (const flag of add) if (!n.hasFlag(flag)) n.entries.push([null, key(flag)]);
         for (const k of f.unset ?? []) n.remove(k);
         for (const [k, v] of Object.entries(f.set ?? {})) {
             key(k);
@@ -437,6 +471,9 @@ export function applyNodeEdits(
         edits.moved.length ? `TP-5: ${edits.moved.length} node(s) moved` : "",
         edits.renamed.length ? `${edits.renamed.length} renamed` : "",
         edits.flags.length ? `TP-6: ${edits.flags.length} node(s) with THUGPRO's flags / keys` : "",
+        offlineKept.removed + offlineKept.added
+            ? `absent in network games, THAW's CreatedAtStart kept offline: ${offlineKept.removed} not taken off, ${offlineKept.added} not put on`
+            : "",
         renamedClusters ? `${renamedClusters} node(s) in THUGPRO's cluster names` : "",
         edits.removedNodes.length ? `TP-7: ${edits.removedNodes.length} node(s) out` : "",
         edits.added.length ? `TP-8: ${edits.added.length} node(s) added` : "",

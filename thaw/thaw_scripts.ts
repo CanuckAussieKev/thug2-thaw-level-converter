@@ -1071,6 +1071,14 @@ const IS_CREATED = checksum("IsCreated");
 // locking the ferris cars): THUG2 hasn't the command; a converted level is one zone, loaded before its scripts run -
 // true. (Left out it was false, and the wait loop around it never ended: the wheel never turned.)
 const ZONE_LOADED = checksum("ZoneLoadedAndParsed");
+// (round THAWPROX2) THAW's script commands that are another name of one of THUG2's: THAW's CFunction table (its
+// reference build, 0x0072EAB8: 1416 {name, function} entries) binds both names to the one function, and THUG2's command
+// of the other name does the same. `IsInNodeArray <name>` and `NodeExists <name>` are both 0x0059B060 there (read the
+// name, required; whether the level's node array has a node of that name - 0x005A4BB0); THUG2's NodeExists 0x0059F1C0
+// is that (0x0045BE70). Z_DT's DT_Proxim1 / 2 (a shattered metro board's reset as the skater leaves) test it. The
+// table's other shared entries are its empty stubs (return true / false), not aliases.
+export const COMMAND_ALIASES: ReadonlyMap<string, string> = new Map([["IsInNodeArray", "NodeExists"]]);
+const ALIASES = new Map([...COMMAND_ALIASES].map(([thaw, thug2]) => [checksum(thaw), thug2]));
 const IS_ALIVE_CLASSES = new Set([
     "gameobject",
     "pedestrian",
@@ -1139,6 +1147,12 @@ export class Translator extends scriptPort.Translator {
             // name=<x> too: THUG2 looks its scene sector up and reads through the null)
             this.note("geometry without a scene sector named");
             return null;
+        }
+        const alias = toks.length && toks[0]!.t === 0x16 ? ALIASES.get(toks[0]!.name()!) : undefined;
+        if (alias !== undefined) {
+            // (THAW's other name of a THUG2 command - COMMAND_ALIASES - checked and written as THUG2's)
+            if (!this.names.has(checksum(alias))) this.names.set(checksum(alias), alias);
+            toks = [scriptPort.nameTok(checksum(alias), toks[0]!.i), ...toks.slice(1)];
         }
         if (toks.length && toks[0]!.t === 0x16 && toks[0]!.name() === IS_CREATED) {
             const alive = this.isCreated(toks);

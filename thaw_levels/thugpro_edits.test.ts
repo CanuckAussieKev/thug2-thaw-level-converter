@@ -116,6 +116,31 @@ test("applyNodeEdits: renames, moves, flags and keys, removals in place, additio
     assert.throws(() => applyNodeEdits({ ...emptyEdits(), removedNodes: ["X"] }, array, n, []));
 });
 
+test("applyNodeEdits: TP-6's CreatedAtStart on a node absent in network games stays THAW's (round THAWPROX2)", () => {
+    const n = names();
+    const absent: [string | null, QbValue] = [null, new Name(checksum("AbsentInNetGames"))];
+    const made: [string | null, QbValue] = [null, new Name(checksum("CreatedAtStart"))];
+    const restart = new Struct([
+        [new Name(checksum("Name")), new Name(checksum("R"))],
+        [new Name(checksum("Class")), new Name(checksum("Restart"))],
+        [null, new Name(checksum("CreatedAtStart"))],
+        [null, new Name(checksum("AbsentInNetGames"))],
+    ]);
+    const array: QbValue[] = [node("Door", [made, absent]), node("Rail", [made]), node("Ped", []), restart];
+    const edits = emptyEdits();
+    edits.flags.push({ node: "Door", remove: ["CreatedAtStart"] }); // (offline only: kept)
+    edits.flags.push({ node: "Rail", remove: ["CreatedAtStart"] }); // (in network games too: THUGPRO's)
+    edits.flags.push({ node: "Ped", add: ["CreatedAtStart", "AbsentInNetGames"] }); // (AbsentInNetGames applied)
+    edits.flags.push({ node: "R", remove: ["CreatedAtStart"] }); // (restarts: THUGPRO's in every mode)
+    const report: string[] = [];
+    const [door, rail, ped, r] = applyNodeEdits(edits, array, n, report) as Struct[];
+    assert.ok(door!.hasFlag("CreatedAtStart") && door!.hasFlag("AbsentInNetGames"));
+    assert.ok(!rail!.hasFlag("CreatedAtStart"));
+    assert.ok(!ped!.hasFlag("CreatedAtStart") && ped!.hasFlag("AbsentInNetGames"));
+    assert.ok(!r!.hasFlag("CreatedAtStart"));
+    assert.match(report[0]!, /CreatedAtStart kept offline: 1 not taken off, 1 not put on/);
+});
+
 test("applyNodeEdits: TP-5 Links to a node TP-8 adds are kept; a TP-5 link to no node is an error (round FIX B5)", () => {
     // Read by hand: THUGPRO's kyoto (THUG Pro data\pre\kyoto_scripts.prx, levels\kyoto\kyoto.qb) has Z_JA_TRG_783 with
     // Links=[4268], its node 4268 TRG_TP_DDR_RAIL_1 (a RailNode THUGPRO added: TP-8); the profile's TP-5 entry for

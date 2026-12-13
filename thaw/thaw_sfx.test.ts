@@ -5,6 +5,9 @@
 // BounceVelocityFullSpeed=400}.
 
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import type * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
@@ -124,4 +127,39 @@ test("a LevelObject keeps SoundType for a type THAW's table has, and nothing els
     assert.equal((made.levelObject(chairNode).get("SoundType") as Name).value, checksum("metalchair"));
     assert.equal(made.levelObject(odd).get("SoundType"), undefined);
     assert.deepEqual([...made.usedSoundTypes], [checksum("metalchair")]);
+});
+
+test("readStreams: the wanted streams from bik.dat / bik.wad, THUG2's own and unknown ones apart (round THAWPROX2)", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "thaw-streams-"));
+    try {
+        fs.mkdirSync(path.join(dir, "data", "worlds", "worldzones"), { recursive: true });
+        const bik = path.join(dir, "data", "streams", "bik");
+        fs.mkdirSync(bik, { recursive: true });
+        const a = Buffer.from("BIKi-gate-open");
+        const b = Buffer.from("BIKi-gate-close!");
+        const index = Buffer.alloc(4 + 24);
+        index.writeUInt32LE(2, 0);
+        [
+            [checksum("Gate_open"), 0x800, a.length],
+            [checksum("Gate_close"), 0, b.length],
+        ].forEach(([c, at, size], k) => {
+            index.writeUInt32LE(c!, 4 + 12 * k);
+            index.writeUInt32LE(at!, 8 + 12 * k);
+            index.writeUInt32LE(size!, 12 + 12 * k);
+        });
+        const wad = Buffer.alloc(0x800 + a.length);
+        b.copy(wad, 0);
+        a.copy(wad, 0x800);
+        fs.writeFileSync(path.join(bik, "bik.dat"), index);
+        fs.writeFileSync(path.join(bik, "bik.wad"), wad);
+        const wanted = [checksum("Gate_open"), checksum("Gate_close"), checksum("Nowhere"), checksum("Thug2Own")];
+        const got = sfx.readStreams(dir, wanted, new Set([checksum("Thug2Own")]));
+        assert.equal(got.shared, 1);
+        assert.deepEqual(got.missing, [checksum("Nowhere")]);
+        const by = new Map(got.streams.map((s) => [s.checksum, s.data.toString()]));
+        assert.equal(by.get(checksum("Gate_open")), a.toString());
+        assert.equal(by.get(checksum("Gate_close")), b.toString());
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });

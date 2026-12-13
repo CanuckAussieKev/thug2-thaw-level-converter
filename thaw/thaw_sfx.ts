@@ -333,3 +333,52 @@ export function levelSounds(
 // The LoadSound lines (for the level's LoadTerrain) of the converted sounds.
 export const loadSoundsNs = (sounds: readonly ConvertedSound[], indent = "    "): string =>
     sounds.map((s) => `${indent}LoadSound "${s.path.replaceAll("\\", "\\\\")}" \n`).join("");
+
+// --- streams (round THAWPROX2) ---------------------------------------------------------------------------------------
+// THAW's streams (the sounds PlayStream / Obj_PlayStream play by name - Vans Park's gates, Gate_open / Gate_close) are
+// in data\streams\bik\bik.wad, indexed by bik.dat in THUG2's own pcm.dat form (u32 count, then per stream u32 checksum
+// of its name, u32 offset, u32 size; 3596 of them) and in THUG2's PC stream format, Bink audio ("BIKi"): each is taken
+// as THAW has it into the converter's stream pack (core stream_pack.ts - <staging>\streams\thaw\, which make_menu_level
+// installs and the engine adds to its streams), as the THPS4 converter takes THPS4's. A stream THUG2 has already stays
+// THUG2's; one THAW's index hasn't is reported.
+export const STREAM_FOLDER = "thaw";
+
+export interface ThawStreams {
+    streams: { checksum: number; data: Buffer }[];
+    shared: number; // wanted, but THUG2's own
+    missing: number[]; // wanted, in neither
+}
+
+export function readStreams(thawFolder: string, wanted: Iterable<number>, thug2Has: ReadonlySet<number>): ThawStreams {
+    const out: ThawStreams = { streams: [], shared: 0, missing: [] };
+    const root = resolveInstall(thawFolder, "thaw");
+    const indexFile = findCaseless(root, "data", "streams", "bik", "bik.dat");
+    const wadFile = findCaseless(root, "data", "streams", "bik", "bik.wad");
+    const index = new Map<number, [number, number]>();
+    if (indexFile !== null && wadFile !== null) {
+        const data = fs.readFileSync(indexFile);
+        const count = data.readUInt32LE(0);
+        for (let k = 0; k < count && 16 + 12 * k <= data.length; k++)
+            index.set(data.readUInt32LE(4 + 12 * k), [data.readUInt32LE(8 + 12 * k), data.readUInt32LE(12 + 12 * k)]);
+    }
+    const wad = wadFile !== null && index.size ? fs.openSync(wadFile, "r") : null;
+    try {
+        for (const c of [...new Set(wanted)].sort((a, b) => a - b)) {
+            if (thug2Has.has(c)) {
+                out.shared += 1;
+                continue;
+            }
+            const at = index.get(c);
+            if (at === undefined || wad === null) {
+                out.missing.push(c);
+                continue;
+            }
+            const data = Buffer.alloc(at[1]);
+            fs.readSync(wad, data, 0, at[1], at[0]);
+            out.streams.push({ checksum: c, data });
+        }
+    } finally {
+        if (wad !== null) fs.closeSync(wad);
+    }
+    return out;
+}

@@ -81,5 +81,14 @@ header is off) and scenes (read and converted).
   upright with their rails (THAW's `Obj_LockToObject ... no_rotate`, which our lockobj component now supports);
   TP-8's static ferris rails only in network games (PC-THAW-15). THAW's `ZoneLoadedAndParsed <zone>` is true (a
   converted level is one zone, loaded before its scripts run).
+- Commands THAW calls by another name: `IsInNodeArray` is THAW's second name of `NodeExists` (one function in THAW's
+  command table; THUG2's NodeExists does the same) and is written as NodeExists (`COMMAND_ALIASES`,
+  thaw/thaw_scripts.ts) - Downtown's metro boards are put back as the skater leaves.
+- Streams: the streams the brought scripts play (PlayStream / Obj_PlayStream - Vans Park's gates) are taken as THAW has
+  them (Bink audio, `data\streams\bik\bik.wad` by `bik.dat`) into `<staging>\streams\thaw\` (a stream pack:
+  pcm.wad + pcm.dat), which make_menu_level installs and the game adds to its streams. THUG2's own streams stay THUG2's.
+- THUGPRO's TP-6 flags: a node absent in network games (AbsentInNetGames once TP-6's flags are on) keeps THAW's
+  CreatedAtStart - TP-6's edit there changes only offline games, which keep THAW's (Vans Park's elevator doors, peds,
+  particles, traffic); restarts are THUGPRO's everywhere.
 - Level structure: THAW's name, the TestLevel_Sky sky, THUG2's default lighting (THAW lights by its time of day
   manager), no music, no goals.

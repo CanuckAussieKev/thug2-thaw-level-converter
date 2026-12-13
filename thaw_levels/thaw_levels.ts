@@ -28,6 +28,7 @@ import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
 import * as staging from "thug2-level-converter-core/level_port/staging.ts";
+import * as streamPack from "thug2-level-converter-core/level_port/stream_pack.ts";
 import * as tex from "thug2-level-converter-core/level_port/tex.ts";
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import * as thug2Scene from "thug2-level-converter-core/level_port/thug2_scene.ts";
@@ -940,6 +941,8 @@ export class Port {
     readonly models = new Map<string, ThawModel>(); // (round NODROP: their node arrays and scripts - writeThawModelQbs)
     // Round THAWSFX: THAW's rigid-body sound types and its sound files (thaw_sfx.ts)
     readonly sfx: thawSfx.ThawSounds;
+    // (round THAWPROX2) the streams the levels' brought scripts play (PlayStream / Obj_PlayStream): the stream pack
+    readonly streams = new Set<number>();
 
     constructor(args: Args, names: Map<number, string>) {
         this.sfx = new thawSfx.ThawSounds(args.thaw, names);
@@ -1641,6 +1644,7 @@ export function convertLevelNodes(
             usedModels.flatMap((tm) => tm.triggers),
             MODEL_SCRIPTS,
         );
+        for (const c of streamPack.streamsPlayed(scripts.values())) port.streams.add(c); // (round THAWPROX2)
         for (const tm of usedModels)
             for (const t of tm.triggers) {
                 const body = scripts.get(t);
@@ -2128,6 +2132,17 @@ function cmdConvert(args: Args): void {
     }
     // (round NODROP: the models' .qb, with the TriggerScripts the levels brought)
     if (port !== null) writeThawModelQbs(port.models.values(), args.ns, report);
+    // (round THAWPROX2: THAW's streams the levels' scripts play, in a stream pack - thaw_sfx.ts readStreams)
+    if (port !== null) {
+        const found = thawSfx.readStreams(args.thaw, port.streams, streamPack.thug2Streams(args.thug2));
+        streamPack.writeStreamPack(out, thawSfx.STREAM_FOLDER, found.streams);
+        report.push(
+            `streams: ${found.streams.length} of THAW's in streams${path.sep}${thawSfx.STREAM_FOLDER} (THUG2 has ${found.shared})` +
+                (found.missing.length
+                    ? `; not in THAW's streams: ${found.missing.map((c) => qb.nameText(c, names)).join(", ")}`
+                    : ""),
+        );
+    }
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);
