@@ -1644,7 +1644,6 @@ export function convertLevelNodes(
             usedModels.flatMap((tm) => tm.triggers),
             MODEL_SCRIPTS,
         );
-        for (const c of streamPack.streamsPlayed(scripts.values())) port.streams.add(c); // (round THAWPROX2)
         for (const tm of usedModels)
             for (const t of tm.triggers) {
                 const body = scripts.get(t);
@@ -2080,6 +2079,8 @@ function cmdConvert(args: Args): void {
             ),
         );
         writeLevelQb(args.ns, nodeText, path.join(levelDir, `${name}.qb`), level.scripts, names, level.drop);
+        // (round THAWPROX2: the streams its scripts play - THAW's, THUGPRO's, the goals' - for the stream pack)
+        if (port !== null) for (const c of streamPack.streamsPlayed(level.scripts.values())) port.streams.add(c);
         // (restarts over nothing - the shops' interiors - or over a kill zone: no network spawns, no kill targets)
         let groundReport: string[];
         // (PC-THAW-6 ground_restarts)
