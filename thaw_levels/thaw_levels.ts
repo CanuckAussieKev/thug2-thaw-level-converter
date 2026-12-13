@@ -23,6 +23,7 @@ import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
 import * as portedLevels from "thug2-level-converter-core/level_port/ported_levels.ts";
+import * as proximHide from "thug2-level-converter-core/level_port/proxim_hide.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
@@ -2097,6 +2098,10 @@ function cmdConvert(args: Args): void {
         } else fs.rmSync(netFile, { force: true });
         common.reportLevel(report, name, scene, textures, col, warnings);
         report.push(...nodeReport);
+        // (round NOHIDE: no proximity hiding - core proxim_hide.ts: what a proximity node's side hides and its other side
+        // shows kept shown, the mood kept; none today - THAW's proximity nodes aren't ported -, the rule is in place for
+        // when they are; before the z-fighting pass, which reads what the scripts show and hide)
+        report.push(`  ${proximHide.noHideFolder(levelDir, name)}`);
         // (z-fighting: the scene's coplanar overlaps resolved, once its qb says what is drawn - zfight_resolve.ts)
         common.resolveZFight(levelDir, name, report);
         const levelStruct = structs.get(zone.toLowerCase());
