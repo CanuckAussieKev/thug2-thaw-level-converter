@@ -528,6 +528,8 @@ export class PortedNodes {
     // it before its own table: rigidbody_component.h find_sound_type); `usedSoundTypes` the ones kept, in order.
     // Empty: none kept.
     soundTypes: ReadonlySet<number> = new Set();
+    // (TP-52: THUGPRO doesn't make THAW's proximity nodes - kept out of net games, as THUGPRO's levels have them)
+    proximsOutOfNetGames = false;
     readonly usedSoundTypes = new Set<number>();
     private indices: Map<QbValue, number> | null = null;
 
@@ -645,12 +647,20 @@ export class PortedNodes {
         const cls = nodes.classOf(node, n);
         const name = node.get("Name");
         if (
-            !["levelobject", "gameobject", "waypoint", "pedestrian", "lifenode", "vehicle", "particleobject"].includes(
-                cls,
-            )
+            ![
+                "levelobject",
+                "gameobject",
+                "waypoint",
+                "pedestrian",
+                "lifenode",
+                "vehicle",
+                "particleobject",
+                "proximnode",
+            ].includes(cls)
         ) {
             return null;
         }
+        if (cls === "proximnode") return this.proximNode(node);
         if (!(name instanceof Name) || !(node.get("Pos") instanceof Vector)) {
             return this.leftOut(`${cls} nodes without a name or Pos`);
         }
@@ -777,6 +787,19 @@ export class PortedNodes {
         });
         this.count("particle boxes");
         return this.made(entries);
+    }
+
+    // (round NOHIDE: ports drop nothing) A THAW proximity node (a box or a sphere: its script runs when the camera - Type
+    // Camera - or the skater - Type Object - goes in and out, `if Inside` telling which) is THUG2's own ProximNode, as
+    // THAW has it: its keys and flags (Shape BoundingBox: the collision object of its name, kept by the scene), its
+    // TriggerScript brought along run on the skater (portScripts: THUG2's Inside command - proximInside). What its
+    // script hides is the core's proxim_hide.ts's (thaw_levels: noHideFolder).
+    proximNode(node: Struct): Struct {
+        const entries: Entry[] = node.entries.filter(([k]) => k === null || k.value !== checksum("TriggerScript"));
+        if (this.proximsOutOfNetGames && !node.hasFlag("AbsentInNetGames"))
+            entries.push([null, key(this.names, "AbsentInNetGames")]);
+        this.count("proximity nodes");
+        return this.made(entries, node, scriptPort.SKATER);
     }
 
     private links(node: Struct): Entry[] {
@@ -1167,6 +1190,8 @@ export function portScripts(
         undrawn,
         objects: made.objectContexts,
         auditPart: "free skate",
+        // (THAW's proximity nodes are THUG2's: their scripts' `if Inside` is THUG2's Inside command - PortedNodes.proximNode)
+        proximInside: true,
         // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects that
         // run them the component)
         components: { [scriptPort.OBJECT]: ["stream"] },

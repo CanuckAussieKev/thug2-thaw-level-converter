@@ -1546,11 +1546,13 @@ export function convertLevelNodes(
             made.goalNodes = thugproGoals.goalNodes(COMPAT.goalsInstall, name, port.thug2);
         for (const model of port.thawModels) made.thawModels.add(model);
         made.soundTypes = new Set(port.sfx.types.keys()); // (round THAWSFX)
+        made.proximsOutOfNetGames = COMPAT.nodeClasses.notMade.has("proximnode"); // (TP-52)
         const m = made;
         array = array.map((n) => (n instanceof Struct ? (m.convert(n) ?? n) : n));
         // TP-52: the classes nothing here makes, as THUGPRO's array has them
         array = array.map((n) => {
-            if (!(n instanceof Struct) || gone.has(nameOf(n) ?? -1)) return n;
+            // (a node made here stays as made: the proximity nodes, ported whole - round NOHIDE)
+            if (!(n instanceof Struct) || gone.has(nameOf(n) ?? -1) || m.ids.has(n)) return n;
             const kept = keptNode(n, names, drawn);
             if (kept === null) return n;
             m.ids.add(kept);
@@ -2098,9 +2100,9 @@ function cmdConvert(args: Args): void {
         } else fs.rmSync(netFile, { force: true });
         common.reportLevel(report, name, scene, textures, col, warnings);
         report.push(...nodeReport);
-        // (round NOHIDE: no proximity hiding - core proxim_hide.ts: what a proximity node's side hides and its other side
-        // shows kept shown, the mood kept; none today - THAW's proximity nodes aren't ported -, the rule is in place for
-        // when they are; before the z-fighting pass, which reads what the scripts show and hide)
+        // (round NOHIDE: no proximity hiding - core proxim_hide.ts on the ported proximity nodes - thaw_scripts.ts
+        // PortedNodes.proximNode -: what a side hides and the other shows kept shown, the rest of their scripts kept;
+        // before the z-fighting pass, which reads what the scripts show and hide)
         report.push(`  ${proximHide.noHideFolder(levelDir, name)}`);
         // (z-fighting: the scene's coplanar overlaps resolved, once its qb says what is drawn - zfight_resolve.ts)
         common.resolveZFight(levelDir, name, report);
