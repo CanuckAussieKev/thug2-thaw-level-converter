@@ -520,6 +520,9 @@ export class ThawPeds {
         }
         this.outProfiles.set(name, `${name} = {\n${[...lines, ...rest].join("\n")}\n}`);
         const skater = parts.some((p) => /board/i.test(p.list));
+        // (an Extra_Anims naming the rig's own set - THAW's animals: Anl_Pigeon's is its AnimName - is that set, loaded
+        // once with its skeleton; a second script of the same name would replace it without the LoadSkeleton)
+        if (extra === rig.anims) extra = null;
         return { profile: name, rig, extra, skater };
     }
 
