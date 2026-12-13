@@ -44,6 +44,7 @@ import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import { applyNodeFlags, nodeFlagScript } from "../thaw/node_flags.ts";
 import * as thaw from "../thaw/thaw.ts";
+import * as thawPeds from "../thaw/thaw_peds.ts";
 import * as thawScripts from "../thaw/thaw_scripts.ts";
 import * as thawSfx from "../thaw/thaw_sfx.ts";
 import * as thugproEdits from "./thugpro_edits.ts";
@@ -962,6 +963,8 @@ export class Port {
     readonly sfx: thawSfx.ThawSounds;
     // (round THAWPROX2) the streams the levels' brought scripts play (PlayStream / Obj_PlayStream): the stream pack
     readonly streams = new Set<number>();
+    // Round THAW2: THAW's own people (thaw_peds.ts), every level's - written once every level is converted
+    readonly peds: thawPeds.ThawPeds;
 
     constructor(args: Args, names: Map<number, string>, out = "") {
         this.thawFolder = args.thaw;
@@ -976,6 +979,7 @@ export class Port {
         );
         this.particles = thawScripts.particleTextures(args.thug2);
         this.propProfiles = propProfiles(args.thaw, names);
+        this.peds = new thawPeds.ThawPeds(args.thaw, { thug2: args.thug2, thug2Anims: this.thug2.anims }, names);
     }
 
     // A prop profile's model (its `model`) as THAW has it, read once; null when THAW hasn't its .mdl.
@@ -1718,6 +1722,10 @@ export function convertLevelNodes(
         for (const [k, v] of port.thug2Models()) made.thawModels.set(k, v);
         made.soundTypes = new Set(port.sfx.types.keys()); // (round THAWSFX)
         made.propProfiles = port.propProfiles; // (round THAWALL)
+        // (round THAW2: THAW's own people - the zone's own profiles and part lists first)
+        port.peds.addZone(files);
+        made.people = port.peds;
+        made.zone = zone;
         made.proximsOutOfNetGames = COMPAT.nodeClasses.notMade.has("proximnode"); // (TP-52)
         const m = made;
         array = array.map((n) => (n instanceof Struct ? (m.convert(n) ?? n) : n));
@@ -1902,12 +1910,14 @@ export function convertLevelNodes(
     if (port !== null) {
         const rigs = pedRigs.fixPedRigs(converted, names, (v) => port.assets.femaleRigs.has(v));
         if (rigs.changed.length) report.push(`  peds given their profile's skeleton: ${rigs.changed.join(", ")}`);
-        // (and any animals' sets: nothing else loads them - pedRigs.otherAnims)
-        const animals = pedRigs.otherAnims(converted, names);
+        // (and any animals' sets: nothing else loads them - pedRigs.otherAnims; round THAW2: THAW's own people's rigs,
+        // defined here - thaw_peds.ts animScripts - with their Extra_Anims sets)
+        const people = made?.levelPeople ?? thawPeds.noPeople();
+        const animals = [...new Set([...pedRigs.otherAnims(converted, names), ...people.extras.keys()])].sort();
         if (rigs.human || animals.length) {
             if (/^script load_level_anims\b/im.test(extraText))
                 throw new FormatError(`${name}: load_level_anims already defined`);
-            animsText = pedRigs.loadLevelAnimsNs(rigs.female > 0, animals);
+            animsText = thawPeds.animScripts(port.peds, people) + pedRigs.loadLevelAnimsNs(rigs.female > 0, animals);
         }
     }
     // (PC-THAW-13: the node fields are shared when the .qb is written - writeLevelQb's last step)
@@ -2309,6 +2319,9 @@ function cmdConvert(args: Args): void {
     }
     // (round NODROP: the models' .qb, with the TriggerScripts the levels brought)
     if (port !== null) {
+        // (round THAW2: THAW's people the levels made - models, skeletons, animations, peds.json)
+        report.push(port.peds.write(out));
+        for (const [what, why] of port.peds.failures) report.push(`  THAW's people: not converted: ${what} (${why})`);
         report.push(...port.report);
         writeThawModelQbs(
             [...port.models.values()].filter((m): m is ThawModel => m !== null),

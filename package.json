@@ -21,13 +21,25 @@
       "types": "./thaw/thaw.ts",
       "default": "./thaw/thaw.js"
     },
-    "./thaw/thaw_sfx.ts": {
-      "types": "./thaw/thaw_sfx.ts",
-      "default": "./thaw/thaw_sfx.js"
+    "./thaw/thaw_peds.ts": {
+      "types": "./thaw/thaw_peds.ts",
+      "default": "./thaw/thaw_peds.js"
     },
     "./thaw/thaw_scripts.ts": {
       "types": "./thaw/thaw_scripts.ts",
       "default": "./thaw/thaw_scripts.js"
+    },
+    "./thaw/thaw_sfx.ts": {
+      "types": "./thaw/thaw_sfx.ts",
+      "default": "./thaw/thaw_sfx.js"
+    },
+    "./thaw/thaw_ska.ts": {
+      "types": "./thaw/thaw_ska.ts",
+      "default": "./thaw/thaw_ska.js"
+    },
+    "./thaw/thaw_skin.ts": {
+      "types": "./thaw/thaw_skin.ts",
+      "default": "./thaw/thaw_skin.js"
     },
     "./thaw_levels/thaw_levels.ts": {
       "types": "./thaw_levels/thaw_levels.ts",

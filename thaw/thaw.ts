@@ -711,6 +711,9 @@ export function readGeom(input: Uint8Array, name = "geom"): Geom {
             const indices = u32(rec + MESH_INDICES);
             const vsize = vertexCount * stride;
             if (sec.flags & SEC_COLOR_WIBBLE) at += vertexCount;
+            // (round THAW2: in THAW's multi-mesh skins - its people's, 54 of their parts - a mesh after the first starts
+            // after 0x80 zero bytes; a level's .geom has none)
+            if (vsize && index > 1 && u32(at) === 0 && data.subarray(at, at + 0x80).every((b) => b === 0)) at += 0x80;
             const buffers: Buffer[] = [];
             for (;;) {
                 if (u32(at) !== vsize) {

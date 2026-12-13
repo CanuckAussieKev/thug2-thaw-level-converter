@@ -19,11 +19,12 @@
 //                 THAWALL); THAW's rigid-body props (a `profile` of THAW's profile_levelobj.qb: chairs, barrels, tables...)
 //                 as THUG2's bouncy LevelObjects (propNode).
 //   Waypoint      kept (the paths scripts and cars follow); the ones peds walk as THUG2's ped AI waypoints.
-//   Pedestrian    THAW's ped AI and models don't run in THUG2: THUG2's ped AI at the same place (walking the
-//                 waypoints the ped links to, else standing) with a THUG2 profile like THAW's - the peds there in
-//                 free skate (CreatedAtStart, or created from NODEFLAG_PERMANENT_PEDS); goal / story peds not.
-//   LifeNode      THAW's ambient ped spots (ProfileName, Num_Objects): a standing THUG2 ped each (at most
-//                 MAX_LIFE_PEDS per level).
+//   Pedestrian    THAW's own person (thaw_peds.ts: its profile's models, skeleton, animations - round THAW2) with
+//                 THUG2's ped AI at the same place (THAW's ped AI doesn't run in THUG2: walking the waypoints the ped
+//                 links to, else standing); every one, made when THAW makes it (CreatedAtStart, a node flag, a
+//                 script's Create - goal / story peds too); an animal or parked bike (another skeleton) with THAW's
+//                 own trigger script, no ped AI.
+//   LifeNode      THAW's ambient ped spots (ProfileName, Num_Objects): a standing ped of THAW's profile each.
 //   Vehicle       THAW's own model (thaw_levels convertThawModel: its hierarchy - body, wheels -, rails and skitch
 //                 hooks; round THAWALL); a car whose script follows its path (Car_Generic01 / Obj_FollowPathLinked):
 //                 THUG2's Car_Generic01 on the same waypoints; the others standing, with their own trigger scripts.
@@ -45,11 +46,11 @@ import { Float } from "thug2-level-converter-core/lib/numbers.ts";
 import { pack, unpackNumbers } from "thug2-level-converter-core/lib/struct.ts";
 import { encodeLatin1, hex8, valueText } from "thug2-level-converter-core/lib/text.ts";
 import * as thaw from "./thaw.ts";
+import * as thawPeds from "./thaw_peds.ts";
 
 // THAW's game script files brought along (besides the level's own): the gap helpers (Gap_Gen_Rail...).
 export const GLOBAL_SOURCES = ["scripts\\game\\misc\\gap_scripts.qb"];
 export const LEVEL = "level";
-export const MAX_LIFE_PEDS = 24;
 
 // The made nodes' trigger scripts (THUG2's own ped AI and cars), in every converted level's .qb.
 export const PED_WALK = "thaw_ped_walk";
@@ -508,7 +509,12 @@ export class PortedNodes {
     // COMBO letters)
     goalNodes: ReadonlySet<number> = new Set();
     readonly counts = new Map<string, number>();
-    lifePeds = 0;
+    // Round THAW2: THAW's own people (thaw_peds.ts) - every ped and life node made from THAW's profile (its models,
+    // skeleton, animations); the zone (a random profile's variants are named by it) and what the level's made people
+    // need loaded (thaw_levels: load_level_anims). Null: none (a THUG2 profile like THAW's, profileFor).
+    people: thawPeds.ThawPeds | null = null;
+    zone = "";
+    readonly levelPeople = thawPeds.noPeople();
     readonly pedPaths = new Set<number>();
     readonly skaterPaths = new Set<number>(); // (the ones of them a skating ped walks)
     // TPN-THAW-4: THUGPRO's car scripts (not THAW's, so not in scriptQbs) that drive the car along its path
@@ -633,18 +639,15 @@ export class PortedNodes {
         return this.text(node.get("PedAI_Type")).toLowerCase() === "skater";
     }
 
+    // A ped THAW makes when the level loads (CreatedAtStart - thaw_levels gives it to the nodes of the node flags a
+    // non-story game has on -, or NODEFLAG_PERMANENT_PEDS's). Round THAW2: its goal peds and animals too (they were left
+    // out by the words in their Type / profile).
     private wantedPed(node: Struct): boolean {
         const created = node.get("CreatedFromVariable");
-        if (
-            !(
-                node.hasFlag("CreatedAtStart") ||
-                (created instanceof Name && this.text(created).toLowerCase() === "nodeflag_permanent_peds")
-            )
-        ) {
-            return false;
-        }
-        const words = `${this.text(node.get("Type"))} ${this.text(node.get("profile"))}`.toLowerCase();
-        return !words.includes("anl_") && !words.includes("goal");
+        return (
+            node.hasFlag("CreatedAtStart") ||
+            (created instanceof Name && this.text(created).toLowerCase() === "nodeflag_permanent_peds")
+        );
     }
 
     // The node made THUG2's, a LeftOut placeholder, or null (left to nodes.convertNodes).
@@ -863,14 +866,40 @@ export class PortedNodes {
         return this.indices.get(node);
     }
 
-    private ped(node: Struct, profile: string, walking: boolean, links: number[] | null, atStart = true): Struct {
+    // THAW's own person of a node's profile (its `profile`, a life node's ProfileName), or null (none converts - the
+    // reason in the people's failures).
+    private person(node: Struct): thawPeds.OwnPed | null {
+        if (this.people === null) return null;
+        const profile = node.get("profile") ?? node.get("ProfileName");
+        if (!(profile instanceof Name) || !this.people.isProfile(profile.value)) return null;
+        return this.people.resolve(profile.value, this.text(node.get("Name")), this.zone);
+    }
+
+    // A ped node: THAW's own person (round THAW2; else a THUG2 profile like THAW's - profileFor), made when THAW makes
+    // it (`atStart`: CreatedAtStart). THAW's people get THUG2's ped AI (walking the waypoints the node links to, else
+    // standing); a ped on another skeleton - THAW's animals, its parked bikes - plays no ped AI (NoPedLogic, as THAW's
+    // own nodes have it) and runs THAW's trigger script.
+    private ped(node: Struct, walking: boolean, links: number[] | null, atStart = true): Struct {
         const n = this.names;
-        // (the skeleton the THUG2 profile's model is rigged to: a woman's on THPS6_human was twisted - ped_rigs.ts)
-        const rig = this.assets !== null ? this.assets.rig(profile) : pedRigs.MALE;
-        // (a skating ped - THUG2's own: Type Ped_Skateboard_A, its profile, Ped_InitAI skater - when its path is walked)
+        const own = this.person(node);
+        if (own !== null && !own.rig.pedAi) return this.animal(node, own, atStart);
+        let profile = own?.profile;
+        if (profile === undefined) {
+            profile = profileFor(
+                [this.text(node.get("profile") ?? node.get("ProfileName")), this.text(node.get("Type"))],
+                this.assets,
+            );
+            this.count("peds with a THUG2 profile (THUGPRO's node, or THAW's profile doesn't convert)");
+        }
+        // (the skeleton the profile's model is rigged to: THAW's own (round THAW2); a THUG2 woman's on THPS6_human was
+        // twisted - ped_rigs.ts)
+        const rig: pedRigs.Rig = own?.rig ?? (this.assets !== null ? this.assets.rig(profile) : pedRigs.MALE);
+        // (a skating ped - THUG2's skater ped AI, Type Ped_Skateboard_A, Ped_InitAI skater - when its path is walked;
+        // THAW's own skater on THAW's rig, THUG2's skating ped profile only for a ped THAW's profile doesn't make)
         const skater = this.isSkater(node) && walking;
-        if (skater && (this.assets === null || this.assets.profileExists(pedsCars.FALLBACK_SKATER)))
+        if (skater && own === null && (this.assets === null || this.assets.profileExists(pedsCars.FALLBACK_SKATER)))
             profile = pedsCars.FALLBACK_SKATER;
+        if (own !== null) thawPeds.need(this.levelPeople, own, skater);
         const entries: Entry[] = [
             ...this.base(node, "Pedestrian"),
             [key(n, "Type"), key(n, skater ? "Ped_Skateboard_A" : rig.type)],
@@ -878,44 +907,75 @@ export class PortedNodes {
             [key(n, "PedAI_Type"), key(n, "Stand")],
             [key(n, "skeletonName"), key(n, rig.skeleton)],
             [key(n, "AnimName"), key(n, rig.anims)],
+            ...(rig.reference !== undefined ? ([[key(n, "ReferenceChecksum"), key(n, rig.reference)]] as Entry[]) : []),
+            ...(own?.extra ? ([[key(n, "Extra_Anims"), key(n, own.extra)]] as Entry[]) : []),
             [key(n, "profile"), key(n, profile)],
             [key(n, "SuspendDistance"), 10000],
             [key(n, "lod_dist1"), 200],
             [key(n, "lod_dist2"), 201],
             [key(n, "TriggerScript"), key(n, skater ? PED_SKATE : walking ? PED_WALK : PED_STAND)],
         ];
+        // (THAW's people rest in THAW's idle - THUG2's DefaultAnimName, cycled until the ped AI plays something - not in
+        // the bind pose)
+        if (own !== null) entries.push([key(n, "DefaultAnimName"), key(n, thawPeds.IDLE[own.rig.female ? 1 : 0])]);
         if (links) entries.push([key(n, "Links"), links]);
         // (TP-71 / TP-73: one kept for a host option's toggle or a goal is absent in a network game as THAW's node says, as
         // a kept car is)
         if (!atStart) entries.push(...this.flags(node, "AbsentInNetGames"));
-        this.count(skater ? "skating peds" : walking ? "walking peds" : "standing peds");
+        this.count(
+            `${own !== null ? "THAW's own " : ""}${skater ? "skating peds" : walking ? "walking peds" : "standing peds"}` +
+                (atStart ? "" : " (made later: a flag or a script)"),
+        );
         return this.made(entries);
+    }
+
+    // A ped THAW makes on a skeleton other than its people's (anl_pigeon, anl_wolf, si_bmx...): THAW's model, skeleton
+    // and animation set, its Type, NoPedLogic and its own trigger script (PED context: Obj_PlayAnim, Obj_CycleAnim...).
+    private animal(node: Struct, own: thawPeds.OwnPed, atStart: boolean): Struct {
+        const n = this.names;
+        thawPeds.need(this.levelPeople, own);
+        const type = node.get("Type");
+        const entries: Entry[] = [
+            ...this.base(node, "Pedestrian"),
+            [key(n, "Type"), type instanceof Name ? type : key(n, own.rig.type)],
+            ...(atStart ? ([[null, key(n, "CreatedAtStart")]] as Entry[]) : []),
+            [null, key(n, "NoPedLogic")],
+            ...this.flags(node, "AbsentInNetGames", "Dont_Target"),
+            [key(n, "skeletonName"), key(n, own.rig.skeleton)],
+            [key(n, "AnimName"), key(n, own.rig.anims)],
+            ...(own.rig.reference !== undefined
+                ? ([[key(n, "ReferenceChecksum"), key(n, own.rig.reference)]] as Entry[])
+                : []),
+            [key(n, "profile"), key(n, own.profile)],
+        ];
+        for (const k of ["SuspendDistance", "lod_dist1", "lod_dist2"]) {
+            const value = node.get(k);
+            if (value !== undefined) entries.push([key(n, k), value]);
+        }
+        entries.push(...this.links(node));
+        this.objectContexts.set((node.get("Name") as Name).value, scriptPort.PED);
+        this.count(`THAW's own animals / bikes${atStart ? "" : " (made later: a flag or a script)"}`);
+        return this.made(entries, node, scriptPort.PED);
     }
 
     pedestrian(node: Struct): Struct {
         const name = node.get("Name");
         const later = !this.wantedPed(node);
         if (later && name instanceof Name && this.goalNodes.has(name.value)) {
-            // (TP-73: a goal's pro of THUGPRO's goals - not there at the start, the goal creates it by name; a standing
-            // ped of THUG2's)
+            // (TP-73: a goal's pro of THUGPRO's goals - not there at the start, the goal creates it by name; standing,
+            // THAW's AbsentInNetGames kept, as THUGPRO has it)
             this.count("goal peds (THUGPRO's goals)");
-            const profile = profileFor([this.text(node.get("profile")), this.text(node.get("Type"))], this.assets);
-            // (THAW's AbsentInNetGames kept, as THUGPRO has it: ped() gives every ped not there at the start THAW's flag)
-            return this.ped(node, profile, false, null, false);
+            return this.ped(node, false, null, false);
         }
-        if (later && !(name instanceof Name && this.keepNamed.has(name.value)))
-            return this.leftOut("goal / story / animal peds left out");
+        // (round THAW2: every ped THAW places is made - THAW's goal, story and animal peds too, made when THAW makes
+        // them: at the start, from a node flag, or by a script's Create)
         const links = this.waypointLinks(node);
-        const profile = profileFor([this.text(node.get("profile")), this.text(node.get("Type"))], this.assets);
-        return this.ped(node, profile, links !== null, links, !later);
+        return this.ped(node, links !== null, links, !later);
     }
 
     lifeNode(node: Struct): Struct {
         if (!node.hasFlag("CreatedAtStart")) return this.leftOut("life nodes not there at the start");
-        if (this.lifePeds >= MAX_LIFE_PEDS) return this.leftOut(`life nodes over ${MAX_LIFE_PEDS} left out`);
-        this.lifePeds += 1;
-        const profile = profileFor([this.text(node.get("ProfileName")), this.text(node.get("Type"))], this.assets);
-        return this.ped(node, profile, false, null);
+        return this.ped(node, false, null);
     }
 
     // Does the script (or one it calls, 2 deep) drive a car along its path?
