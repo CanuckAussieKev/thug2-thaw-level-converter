@@ -249,12 +249,26 @@ export function levelSounds(
 // (round BATCH12) The sounds a level's scripts play by name - Obj_PlaySound / PlaySound / SpawnSound / Obj_StopSound
 // <name>, Obj_AdjustSound {<name> ...}, a parameter <x>SFX = <name> (THAW's Car_Generic01: CarLoopSFX = CarLoop) - in
 // the level's script text (ours: NeverScript), in order first named. Names that are no sound (a sound script's) are
-// left to the caller (ThawSounds.find).
+// left to the caller (ThawSounds.find); the compiled scripts' names: namesInScripts.
 export function playedSounds(text: string): string[] {
     const out = new Set<string>();
     const re =
         /\b(?:Obj_PlaySound|PlaySound|SpawnSound|Obj_StopSound)\s+([A-Za-z_]\w*)|\bObj_AdjustSound\s*\{\s*([A-Za-z_]\w*)|\b\w*SFX\s*=\s*([A-Za-z_]\w*)/g;
     for (const m of text.matchAll(re)) out.add(m[1] ?? m[2] ?? m[3]!);
+    return [...out];
+}
+
+// Every name (0x16) the compiled scripts use - the brought-along THAW scripts (THAW_Car_Generic01's
+// Obj_PlaySound Car_Tire_Rolling_Loop): the candidates playedThawSounds keeps when THAW has a sound of the name.
+export function namesInScripts(scripts: Iterable<Uint8Array>): number[] {
+    const out = new Set<number>();
+    for (const code of scripts) {
+        try {
+            for (const [, t, payload] of qb.tokens(code, true)) if (t === 0x16) out.add(payload.readUInt32LE(0) >>> 0);
+        } catch {
+            // (a script the reader can't walk: its names not looked at)
+        }
+    }
     return [...out];
 }
 

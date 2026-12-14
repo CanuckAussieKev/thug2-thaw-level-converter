@@ -1939,7 +1939,13 @@ export function convertLevelNodes(
     let played: thawSfx.ConvertedSound[] = [];
     if (sfx !== null && port !== null) {
         played = thawSfx.playedThawSounds(
-            thawSfx.playedSounds(text),
+            [
+                ...thawSfx.playedSounds(text),
+                ...thawSfx.namesInScripts(scripts.values()).flatMap((c) => {
+                    const t = names.get(c);
+                    return t === undefined ? [] : [t];
+                }),
+            ],
             port.sfx,
             zone,
             new Set(sfx.sounds.map((s) => s.name)),
@@ -1965,7 +1971,8 @@ export function convertLevelNodes(
                     : ""),
         );
     }
-    if (breakingNames.size) {
+    // (THAW's own HitGlassPane2x when its sound files have it - played above - else THUG2's)
+    if (breakingNames.size && !played.some((x) => x.name === checksum("HitGlassPane2x"))) {
         // The breakables' glass sound (THAW's MA_BreakGlass plays HitGlassPane2x; THUG2 has it too, loaded per level):
         // loaded by the level's LoadTerrain, which load_level runs while loading (the level-specific sounds script
         // goes by the career level's prefix, shared by every ported level).
