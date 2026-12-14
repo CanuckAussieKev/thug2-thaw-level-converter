@@ -354,6 +354,7 @@ export function applyGeometryEdits(
 const CREATED_AT_START = checksum("CreatedAtStart");
 const ABSENT_IN_NET_GAMES = checksum("AbsentInNetGames");
 const RESTART = checksum("Restart");
+const LIFE_NODE = checksum("LifeNode");
 export function netGamesOnly(
     f: FlagEdit,
     node: Struct,
@@ -361,9 +362,13 @@ export function netGamesOnly(
     const add = f.add ?? [];
     const remove = f.remove ?? [];
     const is = (list: readonly string[], flag: number) => list.some((t) => checksum(t) === flag);
-    const absent =
-        is(add, ABSENT_IN_NET_GAMES) || (node.hasFlag("AbsentInNetGames") && !is(remove, ABSENT_IN_NET_GAMES));
     const cls = node.get("Class");
+    // (round BATCH12) a life node that stays one (TP-6 not making it another class) is never there in a network game:
+    // THAW's PedlifeSpawner returns in a multiplayer game, and the converter makes its ped AbsentInNetGames
+    // (thaw_scripts.ts lifeNode) - so TP-6 taking its CreatedAtStart off (Vans Park's 10) changes network games only
+    const life = cls instanceof Name && cls.value === LIFE_NODE && f.set?.Class === undefined;
+    const absent =
+        life || is(add, ABSENT_IN_NET_GAMES) || (node.hasFlag("AbsentInNetGames") && !is(remove, ABSENT_IN_NET_GAMES));
     const restart = cls instanceof Name && cls.value === RESTART;
     if (!absent || restart || !(is(add, CREATED_AT_START) || is(remove, CREATED_AT_START)))
         return { add, remove, offline: null };

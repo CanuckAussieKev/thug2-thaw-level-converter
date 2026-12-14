@@ -931,7 +931,7 @@ export class PortedNodes {
     // it (`atStart`: CreatedAtStart). THAW's people get THUG2's ped AI (walking the waypoints the node links to, else
     // standing); a ped on another skeleton - THAW's animals, its parked bikes - plays no ped AI (NoPedLogic, as THAW's
     // own nodes have it) and runs THAW's trigger script.
-    private ped(node: Struct, walking: boolean, links: number[] | null, atStart = true): Struct {
+    private ped(node: Struct, walking: boolean, links: number[] | null, atStart = true, life = false): Struct {
         const n = this.names;
         const own = this.person(node);
         if (own !== null && !own.rig.pedAi) return this.animal(node, own, atStart);
@@ -973,7 +973,8 @@ export class PortedNodes {
         if (links) entries.push([key(n, "Links"), links]);
         // (TP-71 / TP-73: one kept for a host option's toggle or a goal is absent in a network game as THAW's node says, as
         // a kept car is)
-        if (!atStart) entries.push(...this.flags(node, "AbsentInNetGames"));
+        if (life) entries.push([null, key(n, "AbsentInNetGames")]);
+        else if (!atStart) entries.push(...this.flags(node, "AbsentInNetGames"));
         this.count(
             `${own !== null ? "THAW's own " : ""}${skater ? "skating peds" : walking ? "walking peds" : "standing peds"}` +
                 (atStart ? "" : " (made later: a flag or a script)"),
@@ -1025,9 +1026,14 @@ export class PortedNodes {
         return this.ped(node, links !== null, links, !later);
     }
 
+    // A life node: THAW's PedlifeSpawner (sk7ped_life.qb) spawns a ped of its ProfileName there - Num_Objects of them
+    // (1 on every life node of THAW's 15 zones: 148 nodes, net and full archives) - in any game but a multiplayer one
+    // (it returns when InMultiplayerGame). So: one standing ped per Num_Objects, made when THAW makes the node
+    // (CreatedAtStart: all 148), AbsentInNetGames (round BATCH12 - was: life nodes not there at the start left out).
     lifeNode(node: Struct): Struct {
-        if (!node.hasFlag("CreatedAtStart")) return this.leftOut("life nodes not there at the start");
-        return this.ped(node, false, null);
+        const count = node.get("Num_Objects");
+        if (typeof count === "number" && count !== 1) this.count(`life nodes with Num_Objects ${count} (one ped made)`);
+        return this.ped(node, false, null, node.hasFlag("CreatedAtStart"), true);
     }
 
     // Does the script (or one it calls, 2 deep) drive a car along its path?

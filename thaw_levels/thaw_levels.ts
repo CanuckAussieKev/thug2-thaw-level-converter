@@ -1933,6 +1933,26 @@ export function convertLevelNodes(
     // table, LevelRigidBodySounds (THUG2's engine reads it before RigidBodySounds - find_sound_type), and the sounds
     // they play converted from THAW's sound files, loaded by LoadTerrain (thaw_sfx.ts)
     const sfx = made !== null && port !== null ? thawSfx.levelSounds(made.usedSoundTypes, port.sfx, zone) : null;
+    // (round BATCH12) the sounds the level's scripts play by name, THAW's own when THAW's sound files have them - its
+    // cars' CarLoop / Car_Tire_Rolling_Loop (global_sfx) were THUG2's Shared\Auto\CarLoop (THUGPRO's loading sounds)
+    // and nothing
+    let played: thawSfx.ConvertedSound[] = [];
+    if (sfx !== null && port !== null) {
+        played = thawSfx.playedThawSounds(
+            thawSfx.playedSounds(text),
+            port.sfx,
+            zone,
+            new Set(sfx.sounds.map((s) => s.name)),
+        );
+        if (played.length) {
+            const start = "script LoadTerrain {\n";
+            if (text.split(start).length - 1 !== 1) throw new FormatError(`${name}: LoadTerrain not found once`);
+            text = text.replace(start, () => `${start}${thawSfx.loadSoundsNs(played)}`);
+            report.push(
+                `  sounds its scripts play, THAW's own: ${played.map((s) => qb.nameText(s.name, names)).join(", ")}`,
+            );
+        }
+    }
     if (sfx?.types.length) {
         text += thawSfx.levelTableNs(sfx.types, names);
         const start = "script LoadTerrain {\n";
@@ -1974,7 +1994,7 @@ export function convertLevelNodes(
         local,
         objectsGone,
         goalsScript,
-        sounds: sfx?.sounds ?? [],
+        sounds: [...(sfx?.sounds ?? []), ...played],
     };
 }
 

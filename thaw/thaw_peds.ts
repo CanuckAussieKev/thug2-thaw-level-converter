@@ -2,7 +2,7 @@
 // (Pedestrian and LifeNode nodes: profile / ProfileName) is made from THAW's own profile - its CAS parts' models, its
 // skeleton and its animations - as the THPS3 / THPS4 / THUG1 ports bring their games' people.
 //
-// - Profiles: a THAW ped is a profile (scripts\profile_ped.qb, and each zone's <zone>_peds.qb): `creation_params` (a
+// - Profiles: a THAW ped is a profile (scripts\profile_ped.qb and scripts\mission_peds.qb, and each zone's <zone>_peds.qb): `creation_params` (a
 //   global naming the skeleton, the animation set and, for the women, the reference their animations are found under:
 //   ped_m_creation_params = {skeletonName=thps7_human AnimName=animload_thps7_human}, ped_f_creation_params =
 //   {skeletonName=ped_female ReferenceChecksum=thps7_human ...}, Anl_Pigeon_creation_params...), one structure per part
@@ -167,7 +167,10 @@ export class ThawPeds {
         if (qbPak === null) throw new FormatError("THAW: data\\pak\\qb.pak.wpc not found");
         for (const [e, d] of thaw.pakFiles(qbPak)) {
             const file = (e.path ?? "").toLowerCase().replaceAll(".wpc", "");
-            if (file === "scripts\\profile_ped.qb") this.addGlobals(new thaw.QbItems(d, file, this.names).globals);
+            // (scripts\mission_peds.qb: the mission peds' profiles - M_Ped_SkateClub, M_Pro_Trujillo... - that
+            // Hollywood's and the other zones' nodes name; round BATCH12)
+            if (file === "scripts\\profile_ped.qb" || file === "scripts\\mission_peds.qb")
+                this.addGlobals(new thaw.QbItems(d, file, this.names).globals);
             else if (file === "scripts\\cas_ped_m.qb" || file === "scripts\\cas_ped_f.qb")
                 this.addGlobals(new thaw.QbItems(d, file, this.names).globals);
             else if (file === "scripts\\game\\scaling.qb")

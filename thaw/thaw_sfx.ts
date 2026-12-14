@@ -37,6 +37,8 @@ export const TABLE_FILE = "scripts\\game\\rigidbodysounds.qb";
 export const HEADER = 0x80;
 export const SOUND_FOLDER = "thaw"; // under the overlay's sounds\ (then the source zone)
 const SOUND_KEYS = ["CollideSound", "BounceSound"];
+const GLOBAL = "global"; // THAW's global sounds (global_sfx.pak.wpc), as a zone
+const GLOBAL_TABLE_FILE = "scripts\\game\\sounds\\global_sfx_dat_wpc.qb";
 
 export interface SfxEntry {
     offset: number;
@@ -155,6 +157,16 @@ export class ThawSounds {
             }
         }
         zones.sort((a, b) => (a.zone < b.zone ? -1 : a.zone > b.zone ? 1 : 0));
+        // (round BATCH12) THAW's global sounds - loaded for good, so a zone's script plays them anywhere: the cars'
+        // CarLoop / Car_Tire_Rolling_Loop (THAW's Car_Generic01) - data\pak\qb.pak.wpc
+        // scripts\game\sounds\global_sfx_dat_wpc.qb for data\sounds\pak\global_sfx.pak.wpc; looked in after the
+        // level's own zone, before the other zones
+        const qbPak = findCaseless(this.thaw, "data", "pak", "qb.pak.wpc");
+        for (const [e, d] of qbPak === null ? [] : thaw.pakFiles(qbPak)) {
+            if (!e.path || e.path.toLowerCase().replaceAll(".wpc", "") !== GLOBAL_TABLE_FILE) continue;
+            zones.unshift({ zone: GLOBAL, addresses: readAddresses(d, e.path) });
+            break;
+        }
         this.zones = zones;
         return zones;
     }
@@ -173,7 +185,8 @@ export class ThawSounds {
         const zones = this.zoneAddresses();
         const order = [
             ...zones.filter((z) => z.zone === own.toLowerCase()),
-            ...zones.filter((z) => z.zone !== own.toLowerCase()),
+            ...zones.filter((z) => z.zone === GLOBAL),
+            ...zones.filter((z) => z.zone !== own.toLowerCase() && z.zone !== GLOBAL),
         ];
         for (const z of order) {
             const entry = z.addresses.get(name >>> 0);
@@ -231,6 +244,37 @@ export function levelSounds(
         }
     }
     return { types, sounds, missing };
+}
+
+// (round BATCH12) The sounds a level's scripts play by name - Obj_PlaySound / PlaySound / SpawnSound / Obj_StopSound
+// <name>, Obj_AdjustSound {<name> ...}, a parameter <x>SFX = <name> (THAW's Car_Generic01: CarLoopSFX = CarLoop) - in
+// the level's script text (ours: NeverScript), in order first named. Names that are no sound (a sound script's) are
+// left to the caller (ThawSounds.find).
+export function playedSounds(text: string): string[] {
+    const out = new Set<string>();
+    const re =
+        /\b(?:Obj_PlaySound|PlaySound|SpawnSound|Obj_StopSound)\s+([A-Za-z_]\w*)|\bObj_AdjustSound\s*\{\s*([A-Za-z_]\w*)|\b\w*SFX\s*=\s*([A-Za-z_]\w*)/g;
+    for (const m of text.matchAll(re)) out.add(m[1] ?? m[2] ?? m[3]!);
+    return [...out];
+}
+
+// The sounds `played` names that THAW's sound files have and `have` doesn't, converted (THAW's own sound, not a THUG2
+// one of the same name: the level's LoadTerrain loads it before any other LoadSound of the name - ingest_sound keeps
+// the first of a checksum).
+export function playedThawSounds(
+    played: readonly string[],
+    sfx: Pick<ThawSounds, "convert">,
+    zone: string,
+    have: ReadonlySet<number>,
+): ConvertedSound[] {
+    const out: ConvertedSound[] = [];
+    for (const text of played) {
+        const c = qb.checksum(text);
+        if (have.has(c) || out.some((s) => s.name === c)) continue;
+        const converted = sfx.convert(c, zone);
+        if (converted !== null) out.push(converted);
+    }
+    return out;
 }
 
 // The LoadSound lines (for the level's LoadTerrain) of the converted sounds.
