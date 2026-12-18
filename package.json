@@ -1,6 +1,6 @@
 {
   "name": "thug2-thaw-level-converter",
-  "version": "1.17.14",
+  "version": "1.17.15",
   "private": true,
   "type": "module",
   "description": "THUG2 THAW Level Converter: Tony Hawk's American Wasteland (PC) levels converted to Tony Hawk's Underground 2's formats.",
@@ -61,8 +61,8 @@
     "test": "node --test \"**/*.test.ts\""
   },
   "dependencies": {
-    "thug2-level-converter-core": "git+https://git@github.com/CanuckAussieKev/thug2-level-converter-core.git#c4f2221ce7bfdc2f848f005fdf6ab4a02edd428a",
-    "thug2-thugpro-compat": "git+https://git@github.com/CanuckAussieKev/thug2-thugpro-compat.git#e854ad1058d9decd10f8af2378496274a4c3909e"
+    "thug2-level-converter-core": "git+https://git@github.com/CanuckAussieKev/thug2-level-converter-core.git#97972ae19e612bbac10106ba4cb333631b064943",
+    "thug2-thugpro-compat": "git+https://git@github.com/CanuckAussieKev/thug2-thugpro-compat.git#20897c2e9f2b76407020c052556364f99c44b3e9"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
