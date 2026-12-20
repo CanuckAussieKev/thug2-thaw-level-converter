@@ -1146,36 +1146,81 @@ function truthy(value: QbValue): boolean {
 
 // --- the level's scripts ------------------------------------------------------------------------------------------
 
-// THUG2 commands left out of THAW's scripts besides script_port.LEFT_OUT: the goal manager (THAW's goals aren't
-// THUG2's: a goal it doesn't know may be read through a null), screen elements and panels (THAW's ids and
-// parents), the game's global state (flags, globals, score, slow motion: a left-out statement could leave it set).
+// THUG2 commands left out of THAW's scripts besides script_port.LEFT_OUT. (Round THAWDROPS: what is left is what THUG2
+// cannot run with THAW's meaning - the rest is kept, one rule each, below.)
+//  - THAW's goal manager: init_goal_manager (THUG2's script of the name reloads and re-initialises THUG2's goals), and the
+//    goal-manager commands that read through the goal they are given - GOAL_SAFE keeps those that answer for one
+//    THUG2's manager hasn't. THUG2's own goal_* scripts (goal_collect_got_object's GoalManager_AllFlagsSet) are
+//    not run for THAW's goals either; a goal script THAW defines is brought and its statements checked as any others.
+//  - THAW's cut scenes and in-game cameras (igc_*, PlayIGCCam*, cutscene*, play_cutscene): THUG2 has no such commands, its cut
+//    scenes play files THAW's levels don't have, and a half-run camera script leaves the camera / input locked.
+//  - the ped speech set-up (setup_ped_speech: it runs `<ped_id>:` on an object that isn't there - on object 0, the skater
+//    - and the speech needs THAW's strings), RunScriptOnScreenElement (THUG2's runs it on an element that isn't there).
 const LEFT_OUT = new Set(
+    ["init_goal_manager", "play_cutscene", "RunScriptOnScreenElement", "setup_ped_speech"].map((name) =>
+        name.toLowerCase(),
+    ),
+);
+const LEFT_OUT_PREFIXES = ["goalmanager_", "igc_", "playigccam", "cinematiccamera", "cutscene"];
+
+// (round THAWDROPS) The goal-manager commands that answer for a goal THUG2's manager hasn't (THAW's goals aren't made):
+// each finds its goal with goals().get_pull(name) and goes on only when it is there - GoalIsActive 0x005594F0 (false),
+// SetGoalFlag 0x00559670 (false), HasSeenGoal 0x00559720, GoalExists 0x0055ADF0, GotCounterObject (ignored, logged),
+// HasWonGoal / GoalIsLocked (the record of the goal, else the goal data's), ActivateGoal / DeactivateGoal / WinGoal /
+// LoseGoal (false), EditGoal, SetGoalTimer, ZeroGoalTimer, GetDifficultyLevel (no goal at all).
+const GOAL_SAFE = new Set(
     [
-        "init_goal_manager",
-        "play_cutscene",
-        "create_panel_message",
-        "create_panel_block",
-        "show_panel_messages",
-        "show_goal_panel_messages",
-        "kill_panel_message_if_it_exists",
-        "CreateScreenElement",
-        "SetScreenElementLock",
-        "SetScreenElementProps",
-        "DestroyScreenElement",
-        "RunScriptOnScreenElement",
-        "SetSlomo",
-        "Unpause_Balance_Meter",
-        "setup_ped_speech",
-        "ResetScore",
-        "Change",
-        "SetFlag",
-        "UnSetFlag",
-        "GetFlag",
-        "SetGlobalFlag",
-        "GetGlobalFlag",
+        "GoalManager_GoalIsActive",
+        "GoalManager_SetGoalFlag",
+        "GoalManager_HasSeenGoal",
+        "GoalManager_GoalExists",
+        "GoalManager_GotCounterObject",
+        "GoalManager_HasWonGoal",
+        "GoalManager_GoalIsLocked",
+        "GoalManager_ActivateGoal",
+        "GoalManager_DeactivateGoal",
+        "GoalManager_WinGoal",
+        "GoalManager_LoseGoal",
+        "GoalManager_EditGoal",
+        "GoalManager_SetGoalTimer",
+        "GoalManager_ZeroGoalTimer",
+        "GoalManager_GetDifficultyLevel",
     ].map((name) => name.toLowerCase()),
 );
-const LEFT_OUT_PREFIXES = ["goalmanager_", "goal_", "igc_", "playigccam", "cinematiccamera", "cutscene"];
+
+// (round THAWDROPS) THAW's flags - SetFlag / UnSetFlag / GetFlag (a level's flags) and SetGlobalFlag / UnSetGlobalFlag /
+// GetGlobalFlag (the career's) - name a flag by a THAW global (FLAG_Z_SV2_SKATER_IS_ON_FIRE) or a number. THUG2's
+// commands of the names set bits of THUG2's own career (RiderStoryProgress::set_flag 0x00584430 / set_global_flag
+// 0x005843A0: the player's save, the cheats), a THAW flag would set another one's. Each flag is a global of the source
+// game's own, `<game>_flag_<name>` / `<game>_gflag_<name>`, 0 at the start (flagGlobals): Set / UnSet are `Change` of
+// it to 1 / 0, Get is `IsTrue` of it.
+const FLAG_COMMANDS = new Map<number, { global: boolean; to: number | null }>([
+    [checksum("SetFlag"), { global: false, to: 1 }],
+    [checksum("UnSetFlag"), { global: false, to: 0 }],
+    [checksum("GetFlag"), { global: false, to: null }],
+    [checksum("SetGlobalFlag"), { global: true, to: 1 }],
+    [checksum("UnSetGlobalFlag"), { global: true, to: 0 }],
+    [checksum("GetGlobalFlag"), { global: true, to: null }],
+]);
+
+// (round THAWDROPS) The element types THUG2's CreateScreenElement makes (UiTree::spawn_part 0x004ACB70: any other type
+// leaves no element - the creation then reads through the null element). Its parent may be any id (a parent that isn't
+// there is logged and the element hangs in no tree), a texture THUG2's scripts name is one it has.
+const SCREEN_ELEMENT_TYPES = new Set(
+    [
+        "ContainerElement",
+        "HScrollingMenu",
+        "TextureElement",
+        "VMenu",
+        "TextBlockElement",
+        "TextElement",
+        "WindowElement",
+        "Element3d",
+        "VScrollingMenu",
+        "SpriteElement",
+        "HMenu",
+    ].map((name) => checksum(name)),
+);
 
 // THAW's geometry and rail scripts run on the skater (THUG2 runs a trigger's script on the skater that set it off): a
 // context of its own, with the whole skater's components (script_port's SKATER_COMPONENTS: its speed boosts' GetSpeed /
@@ -1196,6 +1241,8 @@ export const SKATER: Context = scriptPort.addContext(
 // for the converted level's nodes of these classes - IsCreated of anything else (a parameter, a node not kept, the
 // skater...) is left out as before (a condition on it false).
 const IS_CREATED = checksum("IsCreated");
+const CHANGE = checksum("Change");
+const FLAG = checksum("flag");
 // THAW's `ZoneLoadedAndParsed <zone>` (is that streamed zone loaded yet: SM_FerrisWheelRotation waits for it before
 // locking the ferris cars): THUG2 hasn't the command; a converted level is one zone, loaded before its scripts run -
 // true. (Left out it was false, and the wait loop around it never ended: the wheel never turned.)
@@ -1288,14 +1335,106 @@ export class Translator extends scriptPort.Translator {
             if (alive === null) return null;
             toks = alive;
         }
+        if (toks.length && toks[0]!.t === 0x16 && FLAG_COMMANDS.has(toks[0]!.name()!)) {
+            const flagged = this.flagStatement(toks);
+            if (flagged === null) return null;
+            toks = flagged;
+        }
+        if (toks.length && toks[0]!.t === 0x16 && toks[0]!.name() === CHANGE && toks[1]?.t === 0x16) {
+            // (round THAWDROPS: `Change <global> = <value>` of one of THAW's globals - declared with the level's, as a global
+            // read is. A global THUG2 has too is the game's own copy: scopeGlobals)
+            const target = toks[1].name()!;
+            if (this.globals.has(target) && !this.thug2.globals.has(target) && !this.where.has(target))
+                this.usedGlobals.add(target);
+        }
         if (toks.length && toks[0]!.t === 0x16) {
             const text = this.text(toks[0]!.name()!).toLowerCase();
-            if (LEFT_OUT.has(text) || LEFT_OUT_PREFIXES.some((p) => text.startsWith(p))) {
+            if ((LEFT_OUT.has(text) || LEFT_OUT_PREFIXES.some((p) => text.startsWith(p))) && !GOAL_SAFE.has(text)) {
+                this.note(`left out: ${this.text(toks[0]!.name()!)}`);
+                return null;
+            }
+            if (text === "createscreenelement" && !this.screenElementKept(toks)) return null;
+            if (
+                text.startsWith("goal_") &&
+                !this.where.has(toks[0]!.name()!) &&
+                this.thug2.scripts.has(toks[0]!.name()!)
+            ) {
+                // (THUG2's own goal scripts - goal_collect_got_object's GoalManager_AllFlagsSet - read through the goal of
+                // the name they are given: THAW's goals aren't THUG2's. A goal script THAW defines is brought, and its
+                // statements are checked as any others)
                 this.note(`left out: ${this.text(toks[0]!.name()!)}`);
                 return null;
             }
         }
         return super.command(toks, contexts, discover);
+    }
+
+    // (round THAWDROPS) The game's id, which scopes its flags' globals (`thaw_flag_FLAG_X`).
+    flagScope = "thaw";
+    // The flag globals the statements made (declared 0 by flagGlobals).
+    readonly flagNames = new Map<number, string>();
+
+    // A flag command (FLAG_COMMANDS) as the statement on the flag's global of the game's own, null (noted) when its flag
+    // is named at run time (`flag=<name>`): the global's name is made here, from the flag named in the statement.
+    flagStatement(toks: Tok[]): Tok[] | null {
+        const kind = FLAG_COMMANDS.get(toks[0]!.name()!)!;
+        const args = scriptPort.argsOf(toks.slice(1));
+        const flag = args.find(([k]) => k === FLAG)?.[1];
+        const level = args.find(([k]) => k === checksum("level"))?.[1];
+        const part = (value: Tok | undefined): string | null =>
+            value === undefined
+                ? null
+                : value.t === 0x16
+                  ? this.text(value.name()!)
+                  : value.t === 0x17
+                    ? String(value.p.readInt32LE(0))
+                    : null;
+        const flagText = part(flag);
+        const levelText = level === undefined ? "" : part(level);
+        if (flagText === null || levelText === null) {
+            this.note(`flag named at run time: ${this.text(toks[0]!.name()!)}`);
+            return null;
+        }
+        const text = `${this.flagScope}_${kind.global ? "gflag" : "flag"}_${flagText}${levelText ? `_${levelText}` : ""}`;
+        const global = checksum(text);
+        this.names.set(global, text);
+        this.flagNames.set(global, text);
+        const i = toks[0]!.i;
+        if (kind.to === null) return [scriptPort.nameTok(checksum("IsTrue"), i), scriptPort.nameTok(global, i)];
+        return [
+            scriptPort.nameTok(CHANGE, i),
+            scriptPort.nameTok(global, i),
+            new Tok(0x07, Buffer.alloc(0), i),
+            new Tok(0x17, pack("<i", kind.to), i),
+        ];
+    }
+
+    // (round THAWDROPS) Whether a CreateScreenElement is made: its type one THUG2 makes (SCREEN_ELEMENT_TYPES), its texture
+    // one THUG2's scripts name.
+    screenElementKept(toks: readonly Tok[]): boolean {
+        const args = scriptPort.argsOf(toks.slice(1));
+        const type = args.find(([k]) => k === checksum("type"))?.[1];
+        if (type?.t !== 0x16 || !SCREEN_ELEMENT_TYPES.has(type.name()!)) {
+            this.note("screen element of a type THUG2 hasn't");
+            return false;
+        }
+        const texture = args.find(([k]) => k === checksum("texture"))?.[1];
+        if (texture?.t === 0x16 && !this.thug2Names().has(texture.name()!)) {
+            this.note(`screen element texture THUG2's scripts don't name: ${this.text(texture.name()!)}`);
+            return false;
+        }
+        return true;
+    }
+
+    private thug2NamesMemo: Set<number> | null = null;
+    // Every name THUG2's own scripts use (their bodies: Thug2.bodies).
+    private thug2Names(): Set<number> {
+        if (this.thug2NamesMemo === null) {
+            const all = new Set<number>();
+            for (const used of this.thug2.bodies.values()) for (const n of used) all.add(n);
+            this.thug2NamesMemo = all;
+        }
+        return this.thug2NamesMemo;
     }
 }
 
@@ -1314,6 +1453,7 @@ export function portScripts(
     undrawn: ReadonlySet<number> = new Set(),
     modelRoots: readonly number[] = [],
     modelLabel = "",
+    game = "thaw",
 ): [Map<number, Buffer>, string, string, Map<string, number>] {
     const allNames = new Set<number>();
     for (const x of array) {
@@ -1333,6 +1473,9 @@ export function portScripts(
         undrawn,
         objects: made.objectContexts,
         auditPart: "free skate",
+        // (round THAWDROPS) the source's globals its scripts change are its own copies (`<game>_global_<name>`) where THUG2
+        // has a global of the name - the flags' globals likewise (flagScope)
+        scopeGlobals: game,
         // (THAW's proximity nodes are THUG2's: their scripts' `if Inside` is THUG2's Inside command - PortedNodes.proximNode)
         proximInside: true,
         // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects that
@@ -1340,6 +1483,7 @@ export function portScripts(
         // (round THAW2: a brought particle system's scripts - particleScripts - run by its flexible particle object)
         components: { [scriptPort.OBJECT]: ["stream"], [scriptPort.ANY_OBJECT]: ["flexibleparticle"] },
     });
+    tr.flagScope = game;
     for (const node of converted) {
         const name = node.get("Name");
         if (name instanceof Name) tr.nodeClasses.set(name.value, nodes.classOf(node, names));
@@ -1429,5 +1573,15 @@ export function portScripts(
             .slice(0, 12)
             .map(([reason, n]) => `${reason} x${n}`)
             .join(", ")}`;
-    return [out, tr.globalsNs(), report, tr.leftOut];
+    // (round THAWDROPS) the flags the brought scripts use, declared 0: `<game>_flag_<name>` (flagStatement)
+    const usedFlags = new Set<number>();
+    for (const code of out.values())
+        for (const [t, p] of scriptPort.plainTokens(code))
+            if (t === 0x16 && tr.flagNames.has(u32(p))) usedFlags.add(u32(p));
+    const flagLines = [...usedFlags]
+        .map((n) => tr.flagNames.get(n)!)
+        .sort()
+        .map((n) => `${n} = 0\n`)
+        .join("");
+    return [out, tr.globalsNs() + flagLines, report, tr.leftOut];
 }
