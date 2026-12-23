@@ -23,6 +23,7 @@
 //     (same count, same vertices).
 
 import { crc32 } from "node:zlib";
+import { findArchive } from "thug2-level-converter-core/level_port/archive_files.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import type * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
@@ -393,7 +394,7 @@ export function extractZone(zone: string, src: Sources): ZoneExtract {
 
     // --- THUGPRO
     const key = COMPAT.levelNames.get(zone.toUpperCase()) ?? low;
-    const scriptsPrx = findPath(src.thugpro, "data", "pre", `${key}_scripts.prx`);
+    const scriptsPrx = findArchive(src.thugpro, "data", "pre", `${key}_scripts.prx`);
     const data = scriptsPrx === null ? null : prx.find(scriptsPrx, `levels\\${key}\\${key}.qb`);
     if (data === null) exitWith(`THUGPRO has no levels\\${key}\\${key}.qb`);
     const [theirs, theirNames] = nodeArray(data, `${key}.qb`);
@@ -402,13 +403,13 @@ export function extractZone(zone: string, src: Sources): ZoneExtract {
     // (the level's own scene: THUGPRO's scn.prx also carries its sky, thaw_sky.scn.xbx - THAW's TestLevel_Sky dome
     // Cylinder01, which ours converts from THAW itself)
     for (const [, d] of prx.entries(
-        findPath(src.thugpro, "data", "pre", `${key}scn.prx`)!,
+        findArchive(src.thugpro, "data", "pre", `${key}scn.prx`)!,
         (n) => n.toLowerCase() === `levels\\${key}\\${key}.scn.xbx`.toLowerCase(),
     )) {
         for (const s of thug2Scene.readScene(d, key).sectors) tpScene.set(s.checksum, s);
     }
     const tpCol = new Map<number, thug2Col.ColObject>();
-    for (const [, d] of prx.entries(findPath(src.thugpro, "data", "pre", `${key}col.prx`)!, (n) =>
+    for (const [, d] of prx.entries(findArchive(src.thugpro, "data", "pre", `${key}col.prx`)!, (n) =>
         n.toLowerCase().endsWith(".col.xbx"),
     )) {
         for (const o of thug2Col.readCol(d, key).objects) tpCol.set(o.checksum, o);

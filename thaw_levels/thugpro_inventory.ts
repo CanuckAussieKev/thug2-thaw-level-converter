@@ -14,6 +14,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
+import { findArchive } from "thug2-level-converter-core/level_port/archive_files.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
@@ -179,7 +180,7 @@ function inventory(zone: string, thawFolder: string, thugpro: string, names: Nam
     }
     const shift = thugproFrame(zone, main, names);
     // THUGPRO
-    const scriptsPrx = findPath(thugpro, "data", "pre", `${key}_scripts.prx`);
+    const scriptsPrx = findArchive(thugpro, "data", "pre", `${key}_scripts.prx`);
     if (scriptsPrx === null) exitWith(`THUGPRO has no ${key}_scripts.prx`);
     const tpNodes: Struct[] = [];
     const tpScripts = new Map<string, Set<string>>();
@@ -325,7 +326,7 @@ function inventory(zone: string, thawFolder: string, thugpro: string, names: Nam
     const scriptsRemoved = [...thawScripts.keys()].filter((s) => !tpScripts.has(s));
     // collision
     const col = { added: [] as string[], removed: [] as string[], faces: [] as string[], moved: [] as string[] };
-    const colPrx = findPath(thugpro, "data", "pre", `${key}col.prx`);
+    const colPrx = findArchive(thugpro, "data", "pre", `${key}col.prx`);
     if (colPrx !== null) {
         const tpCol = new Map<number, ColInfo>();
         for (const [, data] of prx.entries(colPrx, (n) => n.toLowerCase().endsWith(".col.xbx"))) {
@@ -402,7 +403,7 @@ function compareOurs(zone: string, levels: string, thugpro: string, names: Names
     if (!fs.existsSync(qbFile)) exitWith(`not converted: ${qbFile}`);
     const [ours, ourNames] = nodeArray(fs.readFileSync(qbFile), qbFile);
     for (const [k, v] of ourNames) if (!names.has(k)) names.set(k, v);
-    const scriptsPrx = findPath(thugpro, "data", "pre", `${key}_scripts.prx`);
+    const scriptsPrx = findArchive(thugpro, "data", "pre", `${key}_scripts.prx`);
     const data = scriptsPrx === null ? null : prx.find(scriptsPrx, `levels\\${key}\\${key}.qb`);
     if (data === null) exitWith(`THUGPRO has no levels\\${key}\\${key}.qb`);
     const [theirs, theirNames] = nodeArray(data, key);
@@ -496,7 +497,7 @@ function compareOurs(zone: string, levels: string, thugpro: string, names: Names
     };
     const ourCol = colOf(path.join(levels, mine, `${mine}.col.xbx`));
     const tpCol = new Map<number, thug2Col.ColObject>();
-    const colPrx = findPath(thugpro, "data", "pre", `${key}col.prx`);
+    const colPrx = findArchive(thugpro, "data", "pre", `${key}col.prx`);
     for (const [, d] of colPrx === null ? [] : prx.entries(colPrx, (n) => n.toLowerCase().endsWith(".col.xbx"))) {
         for (const o of thug2Col.readCol(d, key).objects) tpCol.set(o.checksum, o);
     }
@@ -535,7 +536,7 @@ function compareOurs(zone: string, levels: string, thugpro: string, names: Names
         if (!ourCol.has(c) && !sfx(c)) tally(out["TP-9 collision"]!, "object only THUGPRO's", text(c));
     // scene sectors
     const tpScene = new Set<number>();
-    const scnPrx = findPath(thugpro, "data", "pre", `${key}scn.prx`);
+    const scnPrx = findArchive(thugpro, "data", "pre", `${key}scn.prx`);
     for (const [, d] of scnPrx === null ? [] : prx.entries(scnPrx, (n) => n.toLowerCase().endsWith(".scn.xbx"))) {
         for (const s of thug2Scene.readScene(d, key).sectors) tpScene.add(s.checksum);
     }

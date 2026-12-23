@@ -20,6 +20,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
+import { findArchive } from "thug2-level-converter-core/level_port/archive_files.ts";
 import * as colCheck from "thug2-level-converter-core/level_port/col_check.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
@@ -51,7 +52,6 @@ import {
 import * as thaw from "../thaw/thaw.ts";
 import {
     COMPAT,
-    findPath,
     keepsPrefix,
     LEVELS,
     levelName,
@@ -86,7 +86,7 @@ export {
 // THUGPRO's names for the levels it renamed (its data\pre file names; the others are the zone's): to find its files.
 const THUGPRO_NAMES = COMPAT.levelNames; // (thug2-thugpro-compat/thugpro/thaw_levels.json)
 const DEFAULT_THUGPRO = path.join(process.env.LOCALAPPDATA ?? "", "THUG Pro");
-const prxFile = (folder: string, wanted: string): string | null => findPath(folder, "data", "pre", wanted);
+const prxFile = (folder: string, wanted: string): string | null => findArchive(folder, "data", "pre", wanted);
 
 export type Result = Record<string, unknown> & { zone: string; level: string };
 
