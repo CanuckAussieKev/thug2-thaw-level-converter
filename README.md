@@ -29,6 +29,7 @@ What other repositories may import - package.json's `exports`, nothing else (`im
 - `thaw/thaw.ts` - THAW's level files read: archives, scenes, textures, collision and QB (THAW's token form).
 - `thaw/thaw_scripts.ts` - THAW's level scripts ported to THUG2's free skate (people, cars, rails, particles) - Project 8's too.
 - `thaw/thaw_peds.ts` - THAW's people and animals as THUG2 ped profiles: their parts' skins, skeletons and animation sets (`THAW_` names; `peds.json` for the pipeline's make_menu_level).
+- `thaw/thaw_platform.ts` - `THAW_PLATFORM`: THAW PC's answers to its scripts' platform tests (with the reference build's addresses - core `level_port/platform_tests.ts`, round PLATFORMTESTS), given to THAW's level translations.
 - `thaw/thaw_skin.ts`, `thaw/thaw_ska.ts` - THAW's skeletons, skins, animation load rows and `.ska` animations written as THUG2's (shared with the pipeline's THAW BMX).
 - `thaw/thaw_sfx.ts` - THAW's rigid-body sound types and its zones' sound files, written as THUG2 `.snd` sounds (a converted level's bouncy objects keep their SoundType).
 - `thaw/node_flags.ts` - THAW's node flags (the non-story node sets) as THUG2 scripts.

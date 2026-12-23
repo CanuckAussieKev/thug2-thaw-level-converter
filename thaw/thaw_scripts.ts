@@ -39,6 +39,7 @@ import { ownParticleTexture } from "thug2-level-converter-core/level_port/partic
 import * as pathSpawns from "thug2-level-converter-core/level_port/path_spawns.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
+import type { PlatformAnswers } from "thug2-level-converter-core/level_port/platform_tests.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { checksum, type Entry, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
 import * as scriptPort from "thug2-level-converter-core/level_port/script_port.ts";
@@ -1461,6 +1462,9 @@ export function portScripts(
     modelRoots: readonly number[] = [],
     modelLabel = "",
     game = "thaw",
+    // (round PLATFORMTESTS, D-157: the source game's PC answers to its platform tests - THAW's, thaw_platform.ts; a game
+    // with no PC build gives none and its tests stay THUG2's)
+    platform?: PlatformAnswers,
 ): [Map<number, Buffer>, string, string, Map<string, number>] {
     const allNames = new Set<number>();
     for (const x of array) {
@@ -1483,6 +1487,7 @@ export function portScripts(
         // (round THAWDROPS) the source's globals its scripts change are its own copies (`<game>_global_<name>`) where THUG2
         // has a global of the name - the flags' globals likewise (flagScope)
         scopeGlobals: game,
+        ...(platform === undefined ? {} : { platform }),
         // (THAW's proximity nodes are THUG2's: their scripts' `if Inside` is THUG2's Inside command - PortedNodes.proximNode)
         proximInside: true,
         // (round NODROP: a game object's stream commands kept - writeLevelQb's nodes.supportStreams gives the objects that

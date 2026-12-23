@@ -46,6 +46,7 @@ import { applyNodeFlags, nodeFlagScript } from "../thaw/node_flags.ts";
 import * as thaw from "../thaw/thaw.ts";
 import * as thawParticles from "../thaw/thaw_particle_textures.ts";
 import * as thawPeds from "../thaw/thaw_peds.ts";
+import { THAW_PLATFORM } from "../thaw/thaw_platform.ts";
 import * as thawScripts from "../thaw/thaw_scripts.ts";
 import * as thawSfx from "../thaw/thaw_sfx.ts";
 import * as thugproEdits from "./thugpro_edits.ts";
@@ -1826,6 +1827,8 @@ export function convertLevelNodes(
             levelGeometryNames(converted, names, (n) => !m.sectors.has((n.get("Name") as Name).value)),
             usedModels.flatMap((tm) => tm.triggers),
             MODEL_SCRIPTS,
+            "thaw",
+            THAW_PLATFORM, // (round PLATFORMTESTS, D-157)
         );
         for (const tm of usedModels)
             for (const t of tm.triggers) {

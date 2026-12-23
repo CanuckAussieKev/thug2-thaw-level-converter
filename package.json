@@ -13,6 +13,10 @@
     "node": ">=24"
   },
   "exports": {
+    "./thaw/thaw_platform.ts": {
+      "types": "./thaw/thaw_platform.ts",
+      "default": "./thaw/thaw_platform.js"
+    },
     "./thaw/node_flags.ts": {
       "types": "./thaw/node_flags.ts",
       "default": "./thaw/node_flags.js"
