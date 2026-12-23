@@ -35,6 +35,7 @@ import * as path from "node:path";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import { recordDrop } from "thug2-level-converter-core/level_port/drop_audit.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
+import { ownParticleTexture } from "thug2-level-converter-core/level_port/particle_textures.ts";
 import * as pathSpawns from "thug2-level-converter-core/level_port/path_spawns.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
@@ -46,6 +47,7 @@ import { Float } from "thug2-level-converter-core/lib/numbers.ts";
 import { pack, unpackNumbers } from "thug2-level-converter-core/lib/struct.ts";
 import { encodeLatin1, hex8, valueText } from "thug2-level-converter-core/lib/text.ts";
 import * as thaw from "./thaw.ts";
+import type { OwnParticles } from "./thaw_particle_textures.ts";
 import * as thawPeds from "./thaw_peds.ts";
 
 // THAW's game script files brought along (besides the level's own): the gap helpers (Gap_Gen_Rail...), and (round
@@ -468,12 +470,6 @@ export function profileFor(texts: readonly string[], assets: pedsCars.Thug2Asset
     return "random_male_profile";
 }
 
-// THAW particle textures THUG2 hasn't, and the THUG2 one used instead.
-const PARTICLE_STAND_INS = new Map([
-    ["apm_smokepuff_rot_01", "BA_APM_smokePuff01"],
-    ["apm_flame_rot01", "apm_flame_01"],
-]);
-
 // THUG2's particle textures (Data\images\particles\<name>.img.xbx): name lower case -> name.
 export function particleTextures(thug2: string): Map<string, string> {
     const folder = path.join(thug2, "Data", "images", "particles");
@@ -496,14 +492,15 @@ export function rgba(value: QbValue): [number[], number] {
     return [[v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff], v & 0xff];
 }
 
-// THUG2's load_level runs a level's LoadAllParticleTextures (when it has one) before its nodes.
-export function loadParticleTexturesNs(textures: ReadonlySet<string>): string {
-    if (!textures.size) return "";
+// THUG2's load_level runs a level's LoadAllParticleTextures (when it has one) before its nodes. (Round OWNPARTICLES:
+// `own`, the source game's own textures' load lines first - thaw_particle_textures.ts loadLines -, then THUG2's.)
+export function loadParticleTexturesNs(textures: ReadonlySet<string>, own: readonly string[] = []): string {
+    if (!textures.size && !own.length) return "";
     const lines = [...textures]
         .sort()
         .map((t) => `    LoadParticleTexture "particles\\\\${t}" \n`)
         .join("");
-    return `script LoadAllParticleTextures {\n${lines}}\n`;
+    return `script LoadAllParticleTextures {\n${own.join("")}${lines}}\n`;
 }
 
 // list[k], raising past the end as Python's (a pair where a vector was expected)
@@ -546,6 +543,10 @@ export class PortedNodes {
     readonly particles: Map<string, string>; // THUG2's particle textures (particleTextures)
     readonly shift: readonly number[]; // (the particles' mid / end positions: Pos is moved later)
     readonly particleTextures = new Set<string>(); // the ones the made particle objects use
+    // (round OWNPARTICLES, D-153) the source game's own particle textures (thaw_particle_textures.ts; null: none - THUG2's
+    // by name), and the made particle objects' that are its own (named <game>_<name>: the level loads them)
+    ownParticles: OwnParticles | null = null;
+    readonly ownParticleTextures = new Set<string>();
     readonly sectors: ReadonlySet<number>;
     readonly colObjects: ReadonlySet<number>;
     readonly scriptQbs: readonly thaw.QbItems[];
@@ -772,9 +773,14 @@ export class PortedNodes {
             return this.leftOut("particle boxes not there at the start left out");
         }
         const wanted = this.text(node.get("Texture")).toLowerCase();
+        // (round OWNPARTICLES, D-153: the source game's own texture, <game>_<name>; else THUG2's of the name. Until then
+        // THUG2's BA_APM_smokePuff01 / apm_flame_01 stood in for THAW's apm_smokepuff_rot_01 / apm_flame_rot01)
+        const own = this.ownParticles?.textures.get(checksum(wanted));
         // (Python's `a or b`: an empty name counts as none found)
         const texture =
-            this.particles.get(wanted) || this.particles.get((PARTICLE_STAND_INS.get(wanted) ?? "").toLowerCase());
+            own !== undefined
+                ? ownParticleTexture(this.ownParticles!.game, own)
+                : this.particles.get(wanted) || undefined;
         const dims = node.get("BoxDims");
         const positions = node.get("BoxPositions");
         const radii = node.get("Radii");
@@ -791,7 +797,8 @@ export class PortedNodes {
         ) {
             return this.leftOut("particle boxes left out (no THUG2 texture)");
         }
-        this.particleTextures.add(texture);
+        if (own !== undefined) this.ownParticleTextures.add(own);
+        else this.particleTextures.add(texture);
         const moved = positions.map((p) => {
             if (!(p instanceof Vector)) throw new TypeError("a particle box position isn't a vector");
             return new Vector(
@@ -1482,6 +1489,8 @@ export function portScripts(
         // run them the component)
         // (round THAW2: a brought particle system's scripts - particleScripts - run by its flexible particle object)
         components: { [scriptPort.OBJECT]: ["stream"], [scriptPort.ANY_OBJECT]: ["flexibleparticle"] },
+        // (round OWNPARTICLES, D-153: the source game's own particle textures, <game>_<name> - in the brought globals too)
+        renames: made.ownParticles?.renames ?? null,
     });
     tr.flagScope = game;
     for (const node of converted) {

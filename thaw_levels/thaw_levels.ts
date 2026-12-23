@@ -44,6 +44,7 @@ import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
 import { applyNodeFlags, nodeFlagScript } from "../thaw/node_flags.ts";
 import * as thaw from "../thaw/thaw.ts";
+import * as thawParticles from "../thaw/thaw_particle_textures.ts";
 import * as thawPeds from "../thaw/thaw_peds.ts";
 import * as thawScripts from "../thaw/thaw_scripts.ts";
 import * as thawSfx from "../thaw/thaw_sfx.ts";
@@ -948,6 +949,8 @@ export class Port {
     readonly assets: pedsCars.Thug2Assets;
     readonly globals: thawScripts.ThawSource[];
     readonly particles: Map<string, string>;
+    // (round OWNPARTICLES, D-153) THAW's own particle textures (thaw_particle_textures.ts), read once
+    readonly ownParticles: thawParticles.ThawParticles;
     // PC-THAW-14 (round THAWALL: every model a level's node names, not a list): THAW's model path, lower case as nodes
     // name it -> the converted model (convertThawModel), null when THAW hasn't the files; filled as levels are converted
     // (model)
@@ -978,6 +981,7 @@ export class Port {
             names,
         );
         this.particles = thawScripts.particleTextures(args.thug2);
+        this.ownParticles = new thawParticles.ThawParticles(args.thaw, names);
         this.propProfiles = propProfiles(args.thaw, names);
         this.peds = new thawPeds.ThawPeds(args.thaw, { thug2: args.thug2, thug2Anims: this.thug2.anims }, names);
     }
@@ -1702,6 +1706,7 @@ export function convertLevelNodes(
             shift,
         );
         for (const c of sectorless) made.sectorless.add(c);
+        made.ownParticles = port.ownParticles;
         for (const d of extra?.drivers ?? []) made.drivers.add(d);
         for (const k of namedByScripts(extra?.scripts ?? new Map())) made.keepNamed.add(k);
         // (TP-73: the goal pieces THUGPRO's goal scripts name - pros, letters)
@@ -1829,11 +1834,27 @@ export function convertLevelNodes(
                 scripts.delete(t);
                 tm.bodies.set(t, body);
             }
+        // (round OWNPARTICLES, D-153: THAW's own particle textures the zone has loaded in THAW - the start-up's lists and
+        // the zone's own LoadAllParticleTextures -, written beside the level as thaw_<name>: thaw_particle_textures.ts)
+        const ownLoads = port.ownParticles.writeTextures(
+            [...port.ownParticles.startupLoads, ...thawParticles.loads(sources.slice(0, scriptQbs.length))],
+            outDir,
+            zone,
+        );
+        if (ownLoads.written.length)
+            report.push(`  particle textures (THAW's own, as thaw_<name>): ${ownLoads.written.length}`);
+        if (ownLoads.missing.length)
+            report.push(`  particle textures THAW loads without a picture: ${ownLoads.missing.join(", ")}`);
+        const unloaded = [...made.ownParticleTextures].filter(
+            (t) => !ownLoads.written.some((w) => w.toLowerCase() === t.toLowerCase()),
+        );
+        if (unloaded.length)
+            report.push(`  particle boxes' textures of THAW's own the zone doesn't load: ${unloaded.join(", ")}`);
         extraText =
             globalsText +
             thawScripts.MADE_SCRIPTS +
             thawScripts.RAIL_SCRIPTS +
-            thawScripts.loadParticleTexturesNs(made.particleTextures);
+            thawScripts.loadParticleTexturesNs(made.particleTextures, thawParticles.loadLines(name, ownLoads.written));
         local = made.local;
         objectsGone = made.gone;
     } else {
