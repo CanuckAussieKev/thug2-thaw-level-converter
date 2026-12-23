@@ -20,6 +20,9 @@
 // reference renamed (`renames`: the level's translator, which renames the brought globals' names too; a particle box's
 // Texture - thaw_scripts.ts PortedNodes). The textures are the ones THAW loads AND names as a texture (core
 // ownParticleTextureNames): a shatter picture named only by texture_swap is not a particle system's.
+// (round ENGINEPARTICLES, D-155) And the ones THUG2's engine draws by name, of THAW's loads - the weather's snow and splash
+// (THAW.exe 0x0052716D / 0x00527187; core ENGINE_PARTICLE_TEXTURES) - written and loaded as thaw_<name> but not renamed:
+// the engine draws them in a THAW level as THAW's own (the level structure's source_game).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -27,6 +30,7 @@ import * as dxt from "thug2-level-converter-core/level_port/dxt.ts";
 import {
     loadName,
     ownParticleTexture,
+    ownParticleTextureFiles,
     ownParticleTextureNames,
     ownParticleTextureRenames,
     type ParticleSource,
@@ -81,6 +85,8 @@ export class ThawParticles implements OwnParticles {
     readonly startupLoads: string[];
     readonly textures: ReadonlyMap<number, string>;
     readonly renames: Readonly<Record<string, string>>;
+    // (round ENGINEPARTICLES) the textures written and loaded as THAW's own: `textures` and the engine's of THAW's loads
+    readonly files: ReadonlyMap<number, string>;
     // the archives' pictures: the start-up's (global.pak), each zone's (by its folder's name, lower case)
     private readonly pictures = new Map<number, Buffer>();
     private readonly zonePictures = new Map<string, Map<number, Buffer>>();
@@ -110,6 +116,7 @@ export class ThawParticles implements OwnParticles {
         const own = ownParticleTextureNames(loads(all), all);
         this.textures = new Map(own.map((n) => [checksum(n), n]));
         this.renames = ownParticleTextureRenames(GAME, own);
+        this.files = new Map(ownParticleTextureFiles(loads(all), own).map((n) => [checksum(n), n]));
     }
 
     // THAW's picture of a load in `zone`: the zone's archives', the start-up's, else data\images\<path>.img.wpc; null
@@ -124,7 +131,7 @@ export class ThawParticles implements OwnParticles {
     }
 
     // Writes the level's own particle textures beside it (levelDir\thaw_<name>.img.xbx): of `levelLoads` (the
-    // start-up's and the zone's, in order) THAW's own; the names written, and the loads THAW hasn't the picture of.
+    // start-up's and the zone's, in order) THAW's own (`files`); the names written, and the loads THAW hasn't the picture of.
     writeTextures(
         levelLoads: readonly string[],
         levelDir: string,
@@ -135,7 +142,7 @@ export class ThawParticles implements OwnParticles {
         const seen = new Set<number>();
         for (const load of levelLoads) {
             const name = loadName(load);
-            const own = this.textures.get(checksum(name));
+            const own = this.files.get(checksum(name));
             if (own === undefined || seen.has(checksum(name))) continue;
             seen.add(checksum(name));
             const picture = this.picture(load, zone);
