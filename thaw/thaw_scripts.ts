@@ -65,6 +65,11 @@ export const GLOBAL_SOURCES = [
     ...OWN_SOURCES,
 ];
 export const LEVEL = "level";
+// (round LEFTOUTNX) THAW's game script files read but never brought: their scripts are only looked into - a test script
+// a level's condition calls (Translator.predicateTest: tod_manager_is_night, which SR_ghettobird_spot_onoff asks).
+// Their other scripts stay left out ("script not available"), as before (the TOD manager's set-up scripts drive
+// THAW's TODManager_* commands, which THUG2 hasn't).
+export const READ_SOURCES = ["scripts\\engine\\tod_manager.qb"];
 
 // The scripts a particle system's parameters name (a brought global's emitScript / updateScript - THUG2's flexible
 // particle component runs them: src/engine/objects/flexible_particle.h configure_from_data) that THUG2 hasn't.
@@ -384,13 +389,14 @@ export class ThawSource {
     }
 }
 
-// THAW's game script files (data\pak\qb.pak.wpc) whose scripts may be brought along (GLOBAL_SOURCES).
+// THAW's game script files (data\pak\qb.pak.wpc) whose scripts may be brought along (GLOBAL_SOURCES) or read
+// (READ_SOURCES).
 export function globalSources(qbPak: string, names: Map<number, string>): ThawSource[] {
     const out: ThawSource[] = [];
     for (const [entry, data] of thaw.pakFiles(qbPak)) {
         if (!entry.path) continue;
         const label = entry.path.toLowerCase().replaceAll(".wpc", "");
-        if (GLOBAL_SOURCES.includes(label)) {
+        if (GLOBAL_SOURCES.includes(label) || READ_SOURCES.includes(label)) {
             const prefix = OWN_SOURCES.includes(label) ? OWN_PREFIX : "";
             out.push(new ThawSource(new thaw.QbItems(data, entry.path, names), label, names, prefix));
         }
@@ -1248,7 +1254,21 @@ export const SKATER: Context = scriptPort.addContext(
 // node's Class without checking the node is there (0x0045CFC0 returns null for a name the node array hasn't): only
 // for the converted level's nodes of these classes - IsCreated of anything else (a parameter, a node not kept, the
 // skater...) is left out as before (a condition on it false).
+// (round LEFTOUTNX) THAW's own IsCreated (its reference build, 0x0059E910) reads the first unnamed name of its arguments
+// (GetChecksum with no key: East LA's `IsCreated Z_EL rail_446` asks of Z_EL), is true when an object has that id
+// (0x00433980), and otherwise goes by the node of the name (0x005A4E80, null for none): a RailNode / ClimbingNode
+// active (the rail manager), LevelGeometry's sector active; false for a name no node has and for any other class. So a
+// name that is no node of the source's level and no object's id (no `name=` / `id=` of the source's scripts gives it)
+// is THAW's false, decided here (isCreatedNever): `if NOT IsCreated <it>` runs its branch as in THAW - East LA's level
+// events made their new rails and signs (`create Name=Z_EL_rail_446`), which the port had left out.
 const IS_CREATED = checksum("IsCreated");
+// (round LEFTOUTNX) THAW's GetNodeFlag <flag>... (0x004A0760): true when any of the flags named is on. The port's node
+// flags are the ones the converter applies - THAW's non-story games' (node_flags.ts; a flag never set is off, as THAW
+// creates them) - and nothing in the port changes them (THUG2 has no ChangeNodeFlag: left out, so the nodes those flags
+// make stay as made at the start). The test is decided from them: the port's own state, the one its nodes show.
+const GET_NODE_FLAG = checksum("GetNodeFlag");
+const TRUE_NAME = checksum("true");
+const FALSE_NAME = checksum("false");
 const CHANGE = checksum("Change");
 const FLAG = checksum("flag");
 // THAW's `ZoneLoadedAndParsed <zone>` (is that streamed zone loaded yet: SM_FerrisWheelRotation waits for it before
@@ -1279,6 +1299,95 @@ const IS_ALIVE_CLASSES = new Set([
 export class Translator extends scriptPort.Translator {
     // the converted level's nodes: name -> class (lower case), for IsCreated
     nodeClasses = new Map<number, string>();
+    // (round LEFTOUTNX) the node flags the converted level has (GET_NODE_FLAG) - null: none given, the test left out
+    nodeFlags: ReadonlyMap<number, boolean> | null = null;
+    // (round LEFTOUTNX) the source game's tests THUG2 hasn't that the port answers with a constant - its state has no
+    // such thing (THP8's goal manager with no goal: thp8_levels DECIDED_TESTS) - command -> its answer
+    decidedCommands: ReadonlyMap<number, boolean> = new Map();
+    private objectIdsMemo: Set<number> | null = null;
+
+    // (round LEFTOUTNX) The name THAW's IsCreated reads (IS_CREATED): the first unnamed name; `name=X` as before (THUG2's
+    // IsAlive form); null for a parameter (`IsCreated <water_node_1>`: whatever the caller passed) or no name at all.
+    isCreatedTarget(toks: readonly Tok[]): number | null {
+        if (toks.some((t) => t.t === 0x2d || t.t === 0x2c)) return null;
+        const args = scriptPort.argsOf(toks.slice(1));
+        const bare = args.find(([key, value]) => key === null && value.t === 0x16);
+        if (bare !== undefined) return bare[1].name()!;
+        const named = args.find(([key, value]) => key === checksum("name") && value.t === 0x16);
+        return named === undefined ? null : named[1].name()!;
+    }
+
+    // The names the source's scripts give an object as its id (`name=<x>` / `id=<x>` anywhere): an object THAW's
+    // IsCreated could find by id without a node of the name.
+    objectIds(): Set<number> {
+        if (this.objectIdsMemo !== null) return this.objectIdsMemo;
+        const out = new Set<number>();
+        const keys = new Set([checksum("name"), checksum("id")]);
+        for (const source of new Set(this.where.values())) {
+            for (const toks of source.scripts.values()) {
+                toks.forEach((t, k) => {
+                    const next = toks[k + 2];
+                    if (t.t === 0x16 && keys.has(t.name()!) && toks[k + 1]?.t === 0x07 && next?.t === 0x16)
+                        out.add(next.name()!);
+                });
+            }
+        }
+        this.objectIdsMemo = out;
+        return out;
+    }
+
+    // Whether `IsCreated ...` is false whatever runs in the port (IS_CREATED above): its name no node of the converted
+    // level - a node of the source's the port hasn't (nothing makes it: its Create finds no node), or a name no node has
+    // and no script gives an object -, or a converted node of a class THAW's IsCreated is false for (not a rail, not
+    // geometry, not an object's).
+    isCreatedNever(toks: readonly Tok[]): boolean {
+        const target = this.isCreatedTarget(toks);
+        if (target === null) return false;
+        const cls = this.nodeClasses.get(target);
+        if (cls === undefined) return this.allNodeNames.has(target) || !this.objectIds().has(target);
+        return !IS_ALIVE_CLASSES.has(cls) && !this.objectIds().has(target);
+    }
+
+    // A source script that only answers a test - `if <test> return true else return false endif` (THAW's
+    // tod_manager_is_night: `if GetNodeFlag TOD_NightOn_01 ...`): its test, for a condition that calls it with no
+    // arguments; null for any other script.
+    predicateTest(script: number): Tok[] | null {
+        const source = this.where.get(script);
+        if (source === undefined || this.thug2.scripts.has(script) || this.thug2.cfuncs.has(script)) return null;
+        const body = source.scripts.get(script)!.filter((t) => !scriptPort.EOL.includes(t.t));
+        const iff = body.findIndex((t) => t.t === 0x25);
+        const els = body.findIndex((t) => t.t === 0x26);
+        if (iff !== 0 || els < 0) return null;
+        const answer = (at: number): boolean | null => {
+            if (body[at]?.t !== 0x29) return null; // (return)
+            const v = body[at + 1]?.name();
+            return v === TRUE_NAME ? true : v === FALSE_NAME ? false : null;
+        };
+        // (if <test> / return <a> / else / return <b> / endif - nothing else)
+        const thenAt = els - 2;
+        if (thenAt < 1 || body.length !== els + 4 || body[els + 3]!.t !== 0x28) return null;
+        const a = answer(thenAt);
+        const b = answer(els + 1);
+        if (a === null || b === null || a === b) return null;
+        const test = body.slice(1, thenAt);
+        return a ? test : [new Tok(0x39, Buffer.alloc(0), test[0]?.i ?? 0), ...test];
+    }
+
+    // The decided marker (script_port ALWAYS / NEVER) for a test this converter answers from the port's own state,
+    // or null: IsCreated of nothing THAW finds (false), GetNodeFlag of the port's node flags.
+    decidedTest(toks: readonly Tok[]): boolean | null {
+        const head = toks[0];
+        if (head?.t !== 0x16) return null;
+        const constant = this.decidedCommands.get(head.name()!);
+        if (constant !== undefined && toks[1]?.t !== 0x42) return constant;
+        if (head.name() === IS_CREATED && this.isCreatedNever(toks)) return false;
+        if (head.name() === GET_NODE_FLAG && this.nodeFlags !== null) {
+            const flags = scriptPort.argsOf(toks.slice(1));
+            if (!flags.length || flags.some(([key, value]) => key !== null || value.t !== 0x16)) return null;
+            return flags.some(([, value]) => this.nodeFlags!.get(value.name()!) === true);
+        }
+        return null;
+    }
 
     // `IsCreated X` / `IsCreated {X}` / `IsCreated name=X` as `IsAlive name=X` (above), or null (noted).
     isCreated(toks: Tok[]): Tok[] | null {
@@ -1287,14 +1396,12 @@ export class Translator extends scriptPort.Translator {
             this.note("IsCreated: of a parameter");
             return null;
         }
-        const args = scriptPort.argsOf(toks.slice(1));
-        const [key, value] = args[0] ?? [null, null];
-        if (args.length !== 1 || (key !== null && key !== checksum("name")) || value?.t !== 0x16) {
-            // (East LA's `IsCreated Z_EL rail_446`: two names - THAW's slip)
+        // (round LEFTOUTNX: the name THAW's IsCreated reads - isCreatedTarget)
+        const target = this.isCreatedTarget(toks);
+        if (target === null) {
             this.note("IsCreated: form");
             return null;
         }
-        const target = value.name()!;
         const cls = this.nodeClasses.get(target);
         if (cls === undefined || !IS_ALIVE_CLASSES.has(cls)) {
             this.note(
@@ -1314,7 +1421,7 @@ export class Translator extends scriptPort.Translator {
     }
 
     override condition(toks: readonly Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] {
-        const content = toks.filter((t) => !scriptPort.EOL.includes(t.t));
+        let content = toks.filter((t) => !scriptPort.EOL.includes(t.t));
         const negated = content.length > 1 && content[0]!.t === 0x39;
         const head = content[negated ? 1 : 0];
         if (head !== undefined && head.t === 0x16 && head.name() === ZONE_LOADED) {
@@ -1322,16 +1429,36 @@ export class Translator extends scriptPort.Translator {
             const never = this.never(head.i);
             return negated ? never : [new Tok(0x39, Buffer.alloc(0), head.i), ...never];
         }
-        return super.condition(toks, contexts, discover);
+        // (round LEFTOUTNX) a call of a source script that only answers a test (predicateTest): that test
+        let k = 0;
+        while (content[k]?.t === 0x39) k += 1;
+        const called = content[k];
+        let inlined = false;
+        if (called?.t === 0x16 && content.length === k + 1) {
+            const test = this.predicateTest(called.name()!);
+            if (test !== null) {
+                content = [...content.slice(0, k), ...test];
+                inlined = true;
+            }
+        }
+        k = 0;
+        while (content[k]?.t === 0x39) k += 1;
+        // (round LEFTOUTNX) a test answered from the port's own state (decidedTest): the decided marker in its place -
+        // the core's condition keeps the negations around it
+        const decided = this.decidedTest(content.slice(k));
+        if (decided !== null) {
+            const marker = decided ? scriptPort.ALWAYS : scriptPort.NEVER;
+            this.names.set(checksum(marker), marker);
+            return super.condition(
+                [...content.slice(0, k), scriptPort.nameTok(checksum(marker), content[k]!.i)],
+                contexts,
+                discover,
+            );
+        }
+        return super.condition(inlined ? content : toks, contexts, discover);
     }
 
     override command(toks: Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] | null {
-        if (toks.some((t) => t.t === 0x16 && this.undrawn.has(t.name()!))) {
-            // (a collision-only geometry node named anywhere - passed on to a script's Kill / Visible / Shatter
-            // name=<x> too: THUG2 looks its scene sector up and reads through the null)
-            this.note("geometry without a scene sector named");
-            return null;
-        }
         const alias = toks.length && toks[0]!.t === 0x16 ? ALIASES.get(toks[0]!.name()!) : undefined;
         if (alias !== undefined) {
             // (THAW's other name of a THUG2 command - COMMAND_ALIASES - checked and written as THUG2's)
@@ -1448,8 +1575,11 @@ export class Translator extends scriptPort.Translator {
 
 // The scripts brought along from the kept nodes' trigger scripts: the geometry's and rails' (run by the skater), the
 // made objects' (run by them). Trigger scripts that can't be are taken off their nodes. undrawn: the geometry nodes
-// with no scene sector (collision-only): no statement names them (see Translator). Returns [{name: THUG2 bytes}, the
-// THAW globals they use as NeverScript text, a report line, the statements left out].
+// with no scene sector (collision-only) - kept as the source wrote them since round LEFTOUTNX (round REACH6's rule for
+// every converter: the engine looks a missing sector up checked, and THUG2 makes a sector for a collision object the
+// scene hasn't - THAW's trigger boxes such as Vans' Z_SV_TRG_PipeGrind_Link01 are Created / Killed / IsCreated as in
+// THAW). nodeFlags: the node flags the level has (Translator.nodeFlags). Returns [{name: THUG2 bytes}, the THAW globals
+// they use as NeverScript text, a report line, the statements left out].
 export function portScripts(
     converted: readonly Struct[],
     array: readonly QbValue[],
@@ -1465,6 +1595,9 @@ export function portScripts(
     // (round PLATFORMTESTS, D-157: the source game's PC answers to its platform tests - THAW's, thaw_platform.ts; a game
     // with no PC build gives none and its tests stay THUG2's)
     platform?: PlatformAnswers,
+    nodeFlags?: ReadonlyMap<number, boolean>,
+    // (round LEFTOUTNX) Translator.decidedCommands, by name
+    decided?: ReadonlyMap<string, boolean>,
 ): [Map<number, Buffer>, string, string, Map<string, number>] {
     const allNames = new Set<number>();
     for (const x of array) {
@@ -1498,6 +1631,8 @@ export function portScripts(
         renames: made.ownParticles?.renames ?? null,
     });
     tr.flagScope = game;
+    tr.nodeFlags = nodeFlags ?? null;
+    tr.decidedCommands = new Map([...(decided ?? [])].map(([name, value]) => [checksum(name), value]));
     for (const node of converted) {
         const name = node.get("Name");
         if (name instanceof Name) tr.nodeClasses.set(name.value, nodes.classOf(node, names));
@@ -1535,16 +1670,6 @@ export function portScripts(
     const particles = particleScripts(tr.usedGlobals, tr.globals, names, thug2);
     if (particles.length)
         out = tr.run([...roots, ...particles.map((p): [number, Context] => [p, scriptPort.ANY_OBJECT])]);
-    // (checked: no brought script names a collision-only geometry node anywhere - default parameters included)
-    for (const [script, code] of out) {
-        for (const [t, p] of scriptPort.plainTokens(code)) {
-            if (t === 0x16 && undrawn.has(u32(p))) {
-                throw new FormatError(
-                    `script ${names.get(script) ?? hex8(script)} names ${names.get(u32(p)) ?? hex8(u32(p))}, which has no scene sector`,
-                );
-            }
-        }
-    }
     const available = (script: number): boolean => out.has(script) || thug2.scripts.has(script) || provided.has(script);
     let dropped = 0;
     let bounceDropped = 0;

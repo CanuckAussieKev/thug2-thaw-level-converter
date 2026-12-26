@@ -1646,7 +1646,8 @@ export function convertLevelNodes(
     if (extra !== null) array = addNewNodes(extra, array, names, report);
     // The nodes THAW makes from its node flags in a non-story game (nonStoryNodeFlags), as made at the start - with
     // THUGPRO's values where its table differs (TP-40)
-    const flagged = applyNodeFlags(array, zoneNodeFlags(zone, nodeFlags, report));
+    const levelFlags = zoneNodeFlags(zone, nodeFlags, report);
+    const flagged = applyNodeFlags(array, levelFlags);
     if (flagged) report.push(`  ${flagged} nodes made from THAW's node flags (non-story games) get CreatedAtStart`);
     const nameOf = (n: QbValue): number | null => {
         const v = n instanceof Struct ? n.get("Name") : undefined;
@@ -1829,6 +1830,7 @@ export function convertLevelNodes(
             MODEL_SCRIPTS,
             "thaw",
             THAW_PLATFORM, // (round PLATFORMTESTS, D-157)
+            levelFlags, // (round LEFTOUTNX: GetNodeFlag answered from the flags the level's nodes are made from)
         );
         for (const tm of usedModels)
             for (const t of tm.triggers) {
