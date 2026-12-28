@@ -1598,6 +1598,10 @@ export function portScripts(
     nodeFlags?: ReadonlyMap<number, boolean>,
     // (round LEFTOUTNX) Translator.decidedCommands, by name
     decided?: ReadonlyMap<string, boolean>,
+    // (round TPCALLEES 2) more scripts to bring and who runs them, and more of the source's globals: the source's own of
+    // a name a brought THUGPRO script calls or uses and THUGPRO defines nowhere (TP-80's fallback)
+    extraRoots: readonly [number, Context][] = [],
+    extraGlobals: readonly number[] = [],
 ): [Map<number, Buffer>, string, string, Map<string, number>] {
     const allNames = new Set<number>();
     for (const x of array) {
@@ -1650,6 +1654,7 @@ export function portScripts(
     }
     for (const [, script, context] of made.triggers) roots.push([script, context]);
     for (const script of modelRoots) roots.push([script, SKATER]);
+    for (const root of extraRoots) if (!provided.has(root[0])) roots.push(root);
     // (round THAWALL: a rigid body's BounceScript - THAW's plants - run by the object as it bounces)
     for (const node of converted) {
         const script = node.get("BounceScript");
@@ -1670,6 +1675,7 @@ export function portScripts(
     const particles = particleScripts(tr.usedGlobals, tr.globals, names, thug2);
     if (particles.length)
         out = tr.run([...roots, ...particles.map((p): [number, Context] => [p, scriptPort.ANY_OBJECT])]);
+    for (const g of extraGlobals) if (tr.globals.has(g)) tr.usedGlobals.add(g);
     const available = (script: number): boolean => out.has(script) || thug2.scripts.has(script) || provided.has(script);
     let dropped = 0;
     let bounceDropped = 0;

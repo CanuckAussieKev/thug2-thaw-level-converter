@@ -35,6 +35,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { crc32 } from "node:zlib";
 import { Reader, Writer } from "thug2-level-converter-core/level_port/binio.ts";
+import * as nodesLib from "thug2-level-converter-core/level_port/nodes.ts";
 import * as prx from "thug2-level-converter-core/level_port/prx.ts";
 import * as qb from "thug2-level-converter-core/level_port/qb.ts";
 import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-converter-core/level_port/qb.ts";
@@ -300,6 +301,9 @@ export interface Resolved {
     triggerScripts: Map<string, string>; // node -> THUGPRO's script
     scripts: Map<number, Buffer>; // THUGPRO's scripts to append
     replaced: Set<number>; // ours of these names taken out (`set` scripts)
+    // (round TPCALLEES 2) THUGPRO's scripts brought that kill the skater - core nodes.killCommands, the definition the
+    // kill zones use (round WATERKILL, TP-76): they are THUGPRO's in every mode, the rest in network games only
+    kills: Set<number>;
     options: { script: string; on: boolean }[];
     optionItems: QbValue | null; // THUGPRO's `<level>_option_items` (TPMATCH-THAW), the entries whose toggle scripts are brought
     drivers: Set<number>; // THUGPRO's scripts that drive a car (our port's cars drive when their script does)
@@ -320,6 +324,7 @@ export function resolve(zone: ZoneNew, level: ThugproLevel | null, where: string
         triggerScripts: new Map(),
         scripts: new Map(),
         replaced: new Set(),
+        kills: new Set(),
         options: [],
         optionItems: null,
         drivers: new Set(),
@@ -401,6 +406,12 @@ export function resolve(zone: ZoneNew, level: ThugproLevel | null, where: string
         } else if (e.kind === "level_option") {
             out.options.push({ script: e.script ?? e.target, on: e.default === "on" });
         }
+    }
+    // (round TPCALLEES 2) the brought scripts that kill the skater (followed through THUGPRO's level and global scripts)
+    if (out.scripts.size) {
+        const qbs = [...new Set([...level.scripts.values()].map((v) => v.q))];
+        const killing = nodesLib.killCommands(qbs, { has: () => true }, level.names);
+        for (const c of out.scripts.keys()) if (killing.has(c)) out.kills.add(c);
     }
     // a trigger script whose script was skipped: the node keeps its own
     for (const [node, script] of [...out.triggerScripts]) {
@@ -609,15 +620,19 @@ export function optionItemsNs(name: string, items: QbValue | null, names: Readon
 }
 
 // The setup script that puts THUGPRO's host options in their default state after loading (as its
-// HandleLevelOptionObjects does): NeverScript text, or "" when the level has none.
+// HandleLevelOptionObjects does): NeverScript text, or "" when the level has none. In network games only (round
+// TPCALLEES 2, the user 2026-12-13: outside them THUGPRO is no source - THAW's own level loads as THAW's).
 export function optionsSetupNs(
     name: string,
     options: readonly { script: string; on: boolean }[],
     extra: readonly string[],
 ): string {
     if (!options.length && !extra.length) return "";
-    const lines = [...extra.map((s) => `    ${s} `), ...options.map((o) => `    ${o.script} ${o.on ? "on" : "off"} `)];
-    return `script ${name} {\n${lines.join("\n")}\n}\n`;
+    const lines = [
+        ...extra.map((s) => `        ${s} `),
+        ...options.map((o) => `        ${o.script} ${o.on ? "on" : "off"} `),
+    ];
+    return `script ${name} {\n    if InNetGame {\n${lines.join("\n")}\n    }\n}\n`;
 }
 
 // --- the profile's form (compat.Entry: the differences files' shared entry, target {zone, kind, name}) ------------

@@ -39,6 +39,7 @@ import { formatG, maxOf, minOf, parseFloatStrict, roundHalfEven } from "thug2-le
 import { StructError } from "thug2-level-converter-core/lib/struct.ts";
 import { hex8, titleCase, valueText } from "thug2-level-converter-core/lib/text.ts";
 import * as handEdits from "thug2-thugpro-compat/hand_edits.ts";
+import * as netScope from "thug2-thugpro-compat/net_scope.ts";
 import * as compat from "thug2-thugpro-compat/profile.ts";
 import * as thugproGoals from "thug2-thugpro-compat/thugpro_goals.ts";
 import * as thugproKills from "thug2-thugpro-compat/thugpro_kills.ts";
@@ -1073,6 +1074,13 @@ export interface NewNodes {
     setupNs: string; // the level's setup script (loading sounds, host options' default state), NeverScript
     frame: readonly number[]; // THUGPRO's frame shift (its nodes are moved back into THAW's)
     levelNodes: ReadonlySet<number>; // the names of THUGPRO's level's nodes (pruneNewScripts)
+    // (round TPCALLEES 2, the user 2026-12-13: outside network games THUGPRO is no source) the `set` scripts (THAW's of
+    // the name translated too: netSplit), THUGPRO's scripts that kill the skater (kill zones follow THUGPRO in every
+    // mode - round WATERKILL: those stay THUGPRO's everywhere), and the nodes whose TriggerScript THUGPRO set: node ->
+    // THUGPRO's script and THAW's own (addNewNodes fills it; netTriggerScripts makes each node's dispatcher)
+    replaced: ReadonlySet<number>;
+    kills: ReadonlySet<number>;
+    netTriggers: Map<number, { thugpro: number; own: number | null }>;
 }
 
 // THUGPRO's nodes appended to THAW's array (Pos in THAW's frame, Links by name) and the TriggerScripts naming its
@@ -1109,7 +1117,19 @@ export function addNewNodes(
             continue;
         }
         key("TriggerScript");
-        n.set("TriggerScript", key(script));
+        // (round TPCALLEES 2: THUGPRO's in network games only, unless it kills the skater - netTriggerScripts. THAW's own
+        // stays on the node while the level converts, so it is translated as the node runs it; a node without one gets
+        // THUGPRO's, so it keeps a trigger)
+        const theirs = key(script);
+        const own = n.get("TriggerScript");
+        const nodeName = n.get("Name");
+        if (!extra.kills.has(theirs.value) && nodeName instanceof Name) {
+            extra.netTriggers.set(nodeName.value, {
+                thugpro: theirs.value,
+                own: own instanceof Name ? own.value : null,
+            });
+            if (!(own instanceof Name)) n.set("TriggerScript", theirs);
+        } else n.set("TriggerScript", theirs);
         set += 1;
     }
     const added: Struct[] = [];
@@ -1195,6 +1215,110 @@ export function pruneNewScripts(
         `  thugpro_new: ${kept} THUGPRO script(s) brought${bad.size ? `; ${bad.size} left out - they name node(s) ours hasn't (${[...missing].slice(0, 6).join(", ")})` : ""}`,
     );
     return bad;
+}
+
+// TP-80's fallback (round TPCALLEES 2): the names THUGPRO's brought scripts (and what they reach of THUGPRO's) call
+// that THUGPRO defines nowhere and THAW's scripts do - the level's or its globals (thug2-thugpro-compat thugproCallees
+// `fromSource`). Asked before the translation, so THAW's own of them is translated with the level's scripts; the scope
+// taken as what THAW's scripts define (what the translation can bring).
+// The names a compiled script passes as `flag=<name>`.
+export function flagNamesIn(code: Uint8Array): Set<number> {
+    const flag = checksum("flag");
+    const toks = [...qb.tokens(Buffer.concat([Buffer.from(code).subarray(6), Buffer.from([0])]), true)];
+    const out = new Set<number>();
+    toks.forEach(([, t, p], i) => {
+        if (t === 0x16 && p.readUInt32LE(0) === flag && toks[i + 1]?.[1] === 0x07 && toks[i + 2]?.[1] === 0x16)
+            out.add(toks[i + 2]![2].readUInt32LE(0));
+    });
+    return out;
+}
+
+type SourceDefines = (name: number) => "script" | "global" | null;
+
+// What THAW's own files define a name as (the level's and the global ones the translation reads).
+export function sourceDefinesIn(
+    sources: readonly { scripts: ReadonlyMap<number, unknown>; globals: ReadonlyMap<number, unknown> }[],
+): SourceDefines {
+    return (v) =>
+        sources.some((x) => x.scripts.has(v)) ? "script" : sources.some((x) => x.globals.has(v)) ? "global" : null;
+}
+
+function sourceCallees(
+    extra: NewNodes,
+    bad: ReadonlySet<number>,
+    sources: readonly { scripts: ReadonlyMap<number, unknown> }[],
+    defines: SourceDefines,
+    key: string,
+    thug2: scriptPort.Thug2,
+): { scripts: number[]; globals: number[]; flags: number[] } {
+    const none = { scripts: [], globals: [], flags: [] };
+    if (COMPAT.calleesInstall === null) return none;
+    const thaw = new Set(sources.flatMap((x) => [...x.scripts.keys()]));
+    const c = thugproGoals.thugproCallees({
+        thugpro: COMPAT.calleesInstall,
+        key,
+        thug2,
+        ours: { scripts: thaw, nodes: null },
+        brought: new Map([...extra.scripts].filter(([k]) => !bad.has(k))),
+        engineOnly: COMPAT.goals.engineOnly,
+        sourceDefines: defines,
+    });
+    if (c === null) return none;
+    const names = [...c.fromSource.keys()];
+    // (a global THUGPRO's scripts name as a flag - `SetFlag flag=FLAG_DOLLAR_COMBO`: THAW's number for it is an index
+    // into THAW's flags, which its own scripts' translation never uses - THAW's flag commands become globals of their
+    // own, thaw_flag_<name>; in THUG2's flags it would be another flag. Not brought: THUGPRO's as it is)
+    const flags = new Set<number>();
+    for (const code of [...extra.scripts.values(), ...c.scripts.values()])
+        for (const v of flagNamesIn(code)) flags.add(v);
+    return {
+        scripts: names.filter((v) => defines(v) === "script"),
+        globals: names.filter((v) => defines(v) === "global" && !flags.has(v)),
+        flags: names.filter((v) => defines(v) === "global" && flags.has(v)),
+    };
+}
+
+// TPN-THAW-4's TriggerScripts in network games only (round TPCALLEES 2): each node addNewNodes noted runs
+// `thug2decomp_net_<node>` - `if InNetGame { <THUGPRO's> <...> } else { <THAW's own> <...> }` (no else when THAW's node
+// had none, or its own wasn't brought); THUGPRO's in every mode where THAW's own kills the skater (a kill zone follows
+// THUGPRO - round WATERKILL); THAW's own alone where THUGPRO's was left out (pruneNewScripts).
+export function netTriggerScripts(
+    extra: NewNodes,
+    converted: readonly Struct[],
+    scripts: Map<number, Buffer>,
+    kills: ReadonlyMap<number, string>,
+    bad: ReadonlySet<number>,
+    names: Map<number, string>,
+    thug2: scriptPort.Thug2 | null,
+): { net: number; every: number } {
+    const out = { net: 0, every: 0 };
+    const byName = new Map<number, Struct>();
+    for (const n of converted) {
+        const v = n.get("Name");
+        if (v instanceof Name) byName.set(v.value, n);
+    }
+    for (const [node, { thugpro, own }] of extra.netTriggers) {
+        const n = byName.get(node);
+        if (n === undefined || bad.has(thugpro)) continue;
+        if (own !== null && kills.has(own)) {
+            n.set("TriggerScript", new Name(thugpro));
+            out.every += 1;
+            continue;
+        }
+        const current = n.get("TriggerScript");
+        const ownRuns =
+            own !== null &&
+            current instanceof Name &&
+            current.value === own &&
+            (scripts.has(own) || (thug2?.scripts.has(own) ?? false));
+        const text = `thug2decomp_net_${qb.nameText(node, names)}`;
+        const dispatcher = checksum(text);
+        if (!names.has(dispatcher)) names.set(dispatcher, text);
+        scripts.set(dispatcher, netScope.netDispatcher(dispatcher, thugpro, ownRuns ? own : null));
+        n.set("TriggerScript", new Name(dispatcher));
+        out.net += 1;
+    }
+    return out;
 }
 
 // What convertLevelNodes returns: the checksums of the nodes whose collision keeps its trigger faces, the LOD sectors
@@ -1803,9 +1927,16 @@ export function convertLevelNodes(
     const [netRailsScript, netRailsText] = portChange("net_only_rails")
         ? netOnlyRails(zone, converted, names, report)
         : [0, ""];
+    // TPN-THAW-4 `set` scripts THUGPRO's in network games only (round TPCALLEES 2): THAW's own of the name translated as
+    // well (not `provided`), the name a dispatcher after - but a kill zone's follows THUGPRO in every mode (round
+    // WATERKILL: THUGPRO's script or ours kills the skater - core nodes.killCommands, TP-76)
+    const netSet = new Set(
+        [...(extra?.replaced ?? [])].filter((k) => !badNew.has(k) && !extra!.kills.has(k) && !kills.has(k)),
+    );
     let scripts = new Map<number, Buffer>();
     let extraText = "";
     let scriptReport = "";
+    let thawDefines: SourceDefines = () => null; // (TP-80's fallback: what THAW's own files define - sourceDefinesIn)
     let local = new Set<number>();
     let objectsGone: Set<number>;
     if (made !== null && port !== null) {
@@ -1823,7 +1954,7 @@ export function convertLevelNodes(
                 thawScripts.PED_SKATE,
                 thawScripts.RAIL_ACCELERATE,
             ].map(checksum),
-            ...[...(extra?.scripts.keys() ?? [])].filter((k) => !badNew.has(k)),
+            ...[...(extra?.scripts.keys() ?? [])].filter((k) => !badNew.has(k) && !netSet.has(k)),
             ...(netRailsText ? [netRailsScript] : []),
         ]);
         const m = made;
@@ -1837,6 +1968,23 @@ export function convertLevelNodes(
                     return typeof model === "string" && model.toLowerCase() === tm.model;
                 }),
         );
+        // (round TPCALLEES 2, TP-80's fallback: a name THUGPRO's brought scripts call that THUGPRO defines nowhere and THAW
+        // does - Shanghai's SZ_Natas_Meters_Message - is THAW's own, translated with the level's scripts, run as the
+        // trigger scripts that call it are: by the skater)
+        thawDefines = sourceDefinesIn(sources);
+        const fromSource =
+            extra !== null && COMPAT.calleesInstall !== null
+                ? sourceCallees(extra, badNew, sources, thawDefines, name, port.thug2)
+                : { scripts: [], globals: [], flags: [] };
+        thawDefines = (
+            (all) => (v: number) =>
+                fromSource.flags.includes(v) ? null : all(v)
+        )(thawDefines);
+        if (fromSource.flags.length)
+            report.push(
+                `  TP-80 fallback: THAW's flag(s) THUGPRO's scripts name and THUGPRO defines nowhere, not brought (THAW's ` +
+                    `flag numbers aren't THUG2's flags): ${fromSource.flags.map((v) => qb.nameText(v, names)).join(", ")}`,
+            );
         let globalsText: string;
         [scripts, globalsText, scriptReport] = thawScripts.portScripts(
             converted,
@@ -1852,6 +2000,9 @@ export function convertLevelNodes(
             "thaw",
             THAW_PLATFORM, // (round PLATFORMTESTS, D-157)
             levelFlags, // (round LEFTOUTNX: GetNodeFlag answered from the flags the level's nodes are made from)
+            undefined,
+            fromSource.scripts.map((v): [number, scriptPort.Context] => [v, scriptPort.SKATER]),
+            fromSource.globals,
         );
         for (const tm of usedModels)
             for (const t of tm.triggers) {
@@ -1892,11 +2043,31 @@ export function convertLevelNodes(
     if (extra !== null) {
         const bad = badNew;
         const ours = new Set([...scripts.keys(), ...kills.keys(), ...breakables.keys()]);
+        const scope = { net: 0, thawOwn: 0, every: 0, triggers: 0, triggersEvery: 0 };
         for (const [k, v] of extra.scripts) {
             if (bad.has(k)) continue;
-            scripts.set(k, v);
+            if (netSet.has(k)) {
+                // (THAW's own as THAW_<name>, THUGPRO's as THUGPRO_<name>, <name> the dispatcher - thug2-thugpro-compat
+                // net_scope.ts, as THUG1's TPN-THUG1-3)
+                const own = scripts.get(k) ?? null;
+                for (const [a, b] of netScope.netSplit(k, own, v, names, "THAW")) scripts.set(a, b);
+                scope.net += 1;
+                if (own !== null) scope.thawOwn += 1;
+            } else {
+                scripts.set(k, v);
+                if (extra.replaced.has(k)) scope.every += 1;
+            }
             ourReplaced.add(k);
         }
+        const t = netTriggerScripts(extra, converted, scripts, kills, bad, names, port?.thug2 ?? null);
+        scope.triggers = t.net;
+        scope.triggersEvery = t.every;
+        report.push(
+            `  TPN-THAW-4 / -5 scope: ${scope.net} set script(s) THUGPRO's in network games only (THAW's own outside: ` +
+                `${scope.thawOwn} translated, ${scope.net - scope.thawOwn} none), ${scope.every} in every mode (they kill ` +
+                `the skater); ${scope.triggers} TriggerScript(s) THUGPRO's in network games only, ${scope.triggersEvery} ` +
+                "in every mode; the setup in network games only",
+        );
         // (a node left naming a THUGPRO script that was left out - and that ours hasn't: no TriggerScript, as a
         // trigger face runs its node's script without checking it exists)
         for (const n of converted) {
@@ -1940,7 +2111,7 @@ export function convertLevelNodes(
     // thugproCallees)
     let calleesNs = "";
     if (port !== null && extra !== null && COMPAT.calleesInstall !== null && ourReplaced.size) {
-        const brought = new Map([...ourReplaced].map((k) => [k, scripts.get(k)!] as const));
+        const brought = new Map([...ourReplaced].map((k) => [k, extra.scripts.get(k)!] as const));
         const c = thugproGoals.thugproCallees({
             thugpro: COMPAT.calleesInstall,
             key: name,
@@ -1964,6 +2135,7 @@ export function convertLevelNodes(
             },
             brought,
             engineOnly: COMPAT.goals.engineOnly,
+            sourceDefines: thawDefines,
         });
         if (c !== null) {
             for (const [k, v] of c.scripts) scripts.set(k, v);
@@ -2297,6 +2469,9 @@ function cmdConvert(args: Args): void {
                 optionItemsNs: thugproNew.optionItemsNs(name, resolved.optionItems, resolved.names),
                 frame: tpFrame,
                 levelNodes: resolved.levelNodes,
+                replaced: resolved.replaced,
+                kills: resolved.kills,
+                netTriggers: new Map(),
             };
         }
         // (the collision objects with faces THAW's scene has no sector for at all - PortedNodes.sectorless, round FIX B4;

@@ -775,3 +775,69 @@ test("pruneNewScripts: a THUGPRO script is left out only for a level node ours h
     );
     assert.deepEqual([...bad].sort(), [checksum("C"), checksum("D")].sort());
 });
+
+test("TPN-THAW-4 TriggerScripts in network games only: a dispatcher per node, THAW's own outside (round TPCALLEES 2)", async () => {
+    const { addNewNodes, netTriggerScripts } = await import("./thaw_levels.ts");
+    const { netDispatcher } = await import("thug2-thugpro-compat/net_scope.ts");
+    const n = (t: string): Name => new Name(checksum(t));
+    const node = (name: string, script?: string): Struct =>
+        new Struct([[n("Name"), n(name)], ...(script ? [[n("TriggerScript"), n(script)] as [Name, Name]] : [])]);
+    const names = new Map<number, string>();
+    for (const t of ["Own", "Tp", "TpKill", "Plain", "Bare", "Killer"]) names.set(checksum(t), t);
+    const extra = {
+        triggerScripts: new Map([
+            ["Plain", "Tp"], // (THAW's own kept on the node while converting)
+            ["Bare", "Tp"], // (THAW's had none: THUGPRO's on it)
+            ["Killer", "TpKill"], // (THUGPRO's kills the skater: in every mode)
+        ]),
+        nodes: [],
+        links: new Map(),
+        frame: [0, 0, 0],
+        kills: new Set([checksum("TpKill")]),
+        netTriggers: new Map(),
+    } as never as Parameters<typeof addNewNodes>[0];
+    const array = addNewNodes(extra, [node("Plain", "Own"), node("Bare"), node("Killer", "Own")], names, []);
+    const script = (s: QbValue): number => ((s as Struct).get("TriggerScript") as Name).value;
+    assert.equal(script(array[0]!), checksum("Own"));
+    assert.equal(script(array[1]!), checksum("Tp"));
+    assert.equal(script(array[2]!), checksum("TpKill"));
+    assert.deepEqual([...extra.netTriggers.keys()].sort(), [checksum("Plain"), checksum("Bare")].sort());
+    const scripts = new Map([[checksum("Own"), Buffer.alloc(0)]]);
+    const out = netTriggerScripts(extra, array as Struct[], scripts, new Map(), new Set(), names, null);
+    assert.deepEqual(out, { net: 2, every: 0 });
+    const plain = checksum("thug2decomp_net_Plain");
+    const bare = checksum("thug2decomp_net_Bare");
+    assert.equal(script(array[0]!), plain);
+    assert.equal(script(array[1]!), bare);
+    assert.ok(scripts.get(plain)!.equals(netDispatcher(plain, checksum("Tp"), checksum("Own"))));
+    assert.ok(scripts.get(bare)!.equals(netDispatcher(bare, checksum("Tp"), null)));
+});
+
+test("TPN-THAW-5: the setup putting THUGPRO's host options in their state runs in network games only (round TPCALLEES 2)", async () => {
+    const { optionsSetupNs } = await import("./thugpro_new.ts");
+    assert.equal(
+        optionsSetupNs("z_x_thugpro_setup", [{ script: "z_x_LEVEL_CHANGE_01", on: true }], ["Z_X_LoadingSounds"]),
+        "script z_x_thugpro_setup {\n    if InNetGame {\n        Z_X_LoadingSounds \n        z_x_LEVEL_CHANGE_01 on \n    }\n}\n",
+    );
+    assert.equal(optionsSetupNs("z_x_thugpro_setup", [], []), "");
+});
+
+test("flagNamesIn: the names a script passes as flag= (TP-80's fallback leaves THAW's flag numbers out)", async () => {
+    const { flagNamesIn } = await import("./thaw_levels.ts");
+    const word = (t: string): Buffer => pack("<I", checksum(t));
+    // `script S  SetFlag flag=FLAG_X  Wait`
+    const code = Buffer.concat([
+        Buffer.from([0x23, 0x16]),
+        word("S"),
+        Buffer.from([0x01, 0x16]),
+        word("SetFlag"),
+        Buffer.from([0x16]),
+        word("flag"),
+        Buffer.from([0x07, 0x16]),
+        word("FLAG_X"),
+        Buffer.from([0x01, 0x16]),
+        word("Wait"),
+        Buffer.from([0x01, 0x24]),
+    ]);
+    assert.deepEqual([...flagNamesIn(code)], [checksum("FLAG_X")]);
+});
