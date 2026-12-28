@@ -1389,8 +1389,49 @@ export class Translator extends scriptPort.Translator {
         return null;
     }
 
-    // `IsCreated X` / `IsCreated {X}` / `IsCreated name=X` as `IsAlive name=X` (above), or null (noted).
+    // (round TPCALLEES 2) The names every call of `script` in the source's scripts passes as its parameter `param`
+    // (`Z_SV2_Hydrant water_node_1=Z_SV2_hydrant_water06 ...`), or null: a call passes none, another value or its own
+    // parameters (`<...>`), or the script is named otherwise (spawned, a value) - what runs it isn't known here.
+    passedNames(script: number, param: number): Set<number> | null {
+        const out = new Set<number>();
+        for (const source of new Set(this.where.values())) {
+            for (const toks of source.scripts.values()) {
+                for (const st of scriptPort.statements(toks)) {
+                    const content = st.filter((t) => !scriptPort.EOL.includes(t.t));
+                    const at = content.findIndex((t) => t.t === 0x16 && t.name() === script);
+                    if (at < 0) continue;
+                    if (at !== 0) return null;
+                    const args = scriptPort.argsOf(content.slice(1));
+                    if (args.some(([, v]) => v.t === 0x2c)) return null;
+                    const value = args.find(([k]) => k === param)?.[1];
+                    if (value?.t !== 0x16) return null;
+                    out.add(value.name()!);
+                }
+            }
+        }
+        return out.size ? out : null;
+    }
+
+    // `IsCreated X` / `IsCreated {X}` / `IsCreated name=X` as `IsAlive name=X` (above), or null (noted). (round TPCALLEES
+    // 2) `IsCreated <p>`, a parameter, likewise as `IsAlive name=<p>` where every call of the script passes a converted
+    // node of those classes (passedNames: Z_SV2's and Z_HO's hydrants, `if NOT IsCreated <water_node_1>`
+    // before they create their water).
     isCreated(toks: Tok[]): Tok[] | null {
+        // (a parameter: 0x2d, then its name)
+        const param = toks.length === 3 && toks[1]!.t === 0x2d && toks[2]!.t === 0x16 ? toks[2]!.name() : null;
+        if (param !== null && this.translating !== null) {
+            const passed = this.passedNames(this.translating, param);
+            if (passed !== null && [...passed].every((v) => IS_ALIVE_CLASSES.has(this.nodeClasses.get(v) ?? ""))) {
+                const i = toks[0]!.i;
+                return [
+                    scriptPort.nameTok(checksum("IsAlive"), i),
+                    scriptPort.nameTok(checksum("Name"), i),
+                    new Tok(0x07, Buffer.alloc(0), i),
+                    toks[1]!,
+                    toks[2]!,
+                ];
+            }
+        }
         if (toks.some((t) => t.t === 0x2d || t.t === 0x2c)) {
             // (`IsCreated <water_node_1>`: whatever the caller passed - maybe not a node)
             this.note("IsCreated: of a parameter");
