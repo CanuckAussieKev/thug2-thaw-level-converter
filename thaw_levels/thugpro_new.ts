@@ -303,6 +303,7 @@ export interface Resolved {
     options: { script: string; on: boolean }[];
     optionItems: QbValue | null; // THUGPRO's `<level>_option_items` (TPMATCH-THAW), the entries whose toggle scripts are brought
     drivers: Set<number>; // THUGPRO's scripts that drive a car (our port's cars drive when their script does)
+    levelNodes: Set<number>; // the names of THUGPRO's level's nodes (a script naming one ours hasn't is left out)
     names: Map<number, string>;
     scene: thug2Scene.Scene | null;
     textures: tex.TexFile | null;
@@ -322,6 +323,7 @@ export function resolve(zone: ZoneNew, level: ThugproLevel | null, where: string
         options: [],
         optionItems: null,
         drivers: new Set(),
+        levelNodes: new Set(),
         names: new Map(),
         scene: level?.scene ?? null,
         textures: level?.textures ?? null,
@@ -341,6 +343,7 @@ export function resolve(zone: ZoneNew, level: ThugproLevel | null, where: string
         if (v instanceof Name) {
             if (!byName.has(v.value)) byName.set(v.value, n as Struct);
             indexName.set(i, v.value);
+            out.levelNodes.add(v.value);
         }
     });
     const skipped: string[] = [];

@@ -123,6 +123,9 @@ export const COMPAT = {
     // TP-73: THUGPRO's goal scripts (thug2-thugpro-compat/thugpro_goals.ts); the install, once cmdConvert opened it
     goals: { enabled: false, engineOnly: new Set<number>() } as thugproGoals.GoalSettings,
     goalsInstall: null as thugproGoals.ThugproScripts | null,
+    // TP-80: the scripts THUGPRO's brought scripts call (thugpro_goals.thugproCallees); the install, once cmdConvert
+    // opened it (none there, or no THUGPRO content: nothing)
+    calleesInstall: null as thugproGoals.ThugproScripts | null,
     killZones: false, // (TP-76: THUGPRO's kill zones - thug2-thugpro-compat/thugpro_kills.ts)
     // TP-9's network split (thaw_levels.json `collision_scope` network_only_set, round FIX B3): a TP-9 edit that sets any
     // of these face bits goes only into the level's network collision (networkOnly)
@@ -1069,6 +1072,7 @@ export interface NewNodes {
     optionItemsNs?: string; // THUGPRO's host option list as the level's global (TPMATCH-THAW)
     setupNs: string; // the level's setup script (loading sounds, host options' default state), NeverScript
     frame: readonly number[]; // THUGPRO's frame shift (its nodes are moved back into THAW's)
+    levelNodes: ReadonlySet<number>; // the names of THUGPRO's level's nodes (pruneNewScripts)
 }
 
 // THUGPRO's nodes appended to THAW's array (Pos in THAW's frame, Links by name) and the TriggerScripts naming its
@@ -1149,10 +1153,17 @@ export function namedByScripts(scripts: ReadonlyMap<number, Buffer>): Set<number
 
 // THUGPRO's scripts that name a node ours hasn't (our port left it out): `name=X` (Kill / Create...) or `X:` - a
 // statement on an object that isn't there runs on object 0, the skater (docs/script-runtime.md 4.2: Obj_MoveToRelPos
-// would move the skater). Those scripts are left out (reported); the rest are returned.
+// would move the skater). Those scripts are left out (reported) and returned - our translation of THAW's script of the
+// name stays (convertLevelNodes decides this before translating). A node is a name of THAW's array (`levelNodes`, with
+// the nodes THUGPRO's adds) or of THUGPRO's level's (extra.levelNodes): a goal's name (`GoalManager_GoalIsActive
+// name=Z_SV2_classic_goal_gaps2`), the skater (`skater:`), a parameter (`<objid>:`) or an object a script makes is no
+// node our port left out (round TPCALLEES: 30 scripts left out for those, and with our translation of them gone too,
+// every trigger script calling them called nothing - the Z_SV2 hydrants, SZ's parking meters, the Z_DT / Z_HO / Z_LV
+// gaps, SM's ferris car and SR's derrick ring rails).
 export function pruneNewScripts(
     extra: NewNodes,
     converted: readonly Struct[],
+    levelNodes: ReadonlySet<number>,
     names: ReadonlyMap<number, string>,
     report: string[],
 ): Set<number> {
@@ -1161,6 +1172,7 @@ export function pruneNewScripts(
         const v = n.get("Name");
         if (v instanceof Name) have.add(v.value);
     }
+    const isNode = (v: number): boolean => levelNodes.has(v) || extra.levelNodes.has(v);
     const nameKey = checksum("Name");
     const bad = new Set<number>();
     const missing = new Set<string>();
@@ -1172,7 +1184,7 @@ export function pruneNewScripts(
             if (p.readUInt32LE(0) === nameKey && toks[i + 1]?.[1] === 0x07 && toks[i + 2]?.[1] === 0x16) {
                 target = toks[i + 2]![2].readUInt32LE(0);
             } else if (toks[i + 1]?.[1] === 0x42) target = p.readUInt32LE(0);
-            if (target !== null && !have.has(target)) {
+            if (target !== null && isNode(target) && !have.has(target)) {
                 bad.add(script);
                 missing.add(qb.nameText(target, names));
             }
@@ -1644,6 +1656,12 @@ export function convertLevelNodes(
     if (edits !== null) array = thugproEdits.applyNodeEdits(edits, array, names, report);
     // TPN-THAW-3 / TPN-THAW-4: THUGPRO's nodes and the TriggerScripts naming its scripts, as if THAW's
     if (extra !== null) array = addNewNodes(extra, array, names, report);
+    // (the level's nodes, THAW's and THUGPRO's added ones, before any is converted or left out: pruneNewScripts)
+    const sourceNodes = new Set<number>();
+    for (const n of array) {
+        const v = n instanceof Struct ? n.get("Name") : undefined;
+        if (v instanceof Name) sourceNodes.add(v.value);
+    }
     // The nodes THAW makes from its node flags in a non-story game (nonStoryNodeFlags), as made at the start - with
     // THUGPRO's values where its table differs (TP-40)
     const levelFlags = zoneNodeFlags(zone, nodeFlags, report);
@@ -1773,6 +1791,9 @@ export function convertLevelNodes(
         made ? made.ids : [],
         wanted,
     );
+    // TPN-THAW-4 / TPN-THAW-5: THUGPRO's scripts that can't run here (a node ours hasn't), decided before the translation:
+    // ours of their names is translated as THAW's instead (round TPCALLEES)
+    const badNew = extra === null ? new Set<number>() : pruneNewScripts(extra, converted, sourceNodes, names, report);
     const spawnScripts = applySpawns(zone, name, converted, names, report);
     if (shift.some((x) => x !== 0)) movePositions(converted, shift);
     kills = nodes.addKillRestarts(converted, kills, names);
@@ -1802,7 +1823,7 @@ export function convertLevelNodes(
                 thawScripts.PED_SKATE,
                 thawScripts.RAIL_ACCELERATE,
             ].map(checksum),
-            ...(extra?.scripts.keys() ?? []),
+            ...[...(extra?.scripts.keys() ?? [])].filter((k) => !badNew.has(k)),
             ...(netRailsText ? [netRailsScript] : []),
         ]);
         const m = made;
@@ -1869,7 +1890,7 @@ export function convertLevelNodes(
     // default state
     const ourReplaced = new Set<number>();
     if (extra !== null) {
-        const bad = pruneNewScripts(extra, converted, names, report);
+        const bad = badNew;
         const ours = new Set([...scripts.keys(), ...kills.keys(), ...breakables.keys()]);
         for (const [k, v] of extra.scripts) {
             if (bad.has(k)) continue;
@@ -1914,6 +1935,43 @@ export function convertLevelNodes(
             report.push(...goals.report);
         }
     }
+    // TP-80: what THUGPRO's scripts brought by TPN-THAW-4 / -5 call that neither THUG2 nor the level defines, THUGPRO's
+    // (its level's files, thugpro_qb.prx), into the level's .qb with them (thug2-thugpro-compat/thugpro_goals.ts
+    // thugproCallees)
+    let calleesNs = "";
+    if (port !== null && extra !== null && COMPAT.calleesInstall !== null && ourReplaced.size) {
+        const brought = new Map([...ourReplaced].map((k) => [k, scripts.get(k)!] as const));
+        const c = thugproGoals.thugproCallees({
+            thugpro: COMPAT.calleesInstall,
+            key: name,
+            thug2: port.thug2,
+            ours: {
+                scripts: new Set([
+                    ...scripts.keys(),
+                    ...kills.keys(),
+                    ...breakables.keys(),
+                    ...[...extraText.matchAll(/^script\s+(\w+)/gim)].map((m) => checksum(m[1]!)),
+                ]),
+                nodes: new Set(
+                    converted.flatMap((n) => {
+                        const v = n.get("Name");
+                        return v instanceof Name ? [v.value] : [];
+                    }),
+                ),
+                globals: new Set(
+                    [...(extraText + (goals?.globalsNs ?? "")).matchAll(/^(\w+)\s*=/gm)].map((m) => checksum(m[1]!)),
+                ),
+            },
+            brought,
+            engineOnly: COMPAT.goals.engineOnly,
+        });
+        if (c !== null) {
+            for (const [k, v] of c.scripts) scripts.set(k, v);
+            for (const [k, v] of c.names) if (!names.has(k)) names.set(k, v);
+            calleesNs = c.globalsNs;
+            report.push(...thugproGoals.calleesReport("THUGPRO's level scripts (TPN-THAW-4 / -5)", c));
+        }
+    }
     const killZones = nodes.killTriggerNames(converted, kills).size;
     for (const [k, v] of breakables) kills.set(k, v);
     // (the nodes whose trigger script - still there: portScripts takes off the ones it couldn't bring - breaks them)
@@ -1947,14 +2005,15 @@ export function convertLevelNodes(
     }
     // (PC-THAW-13: the node fields are shared when the .qb is written - writeLevelQb's last step)
     let text =
-        nodes.nodeArrayNs(`${name}_NodeArray`, converted, names, kills) +
+        nodes.nodeArrayNs(`${name}_NodeArray`, converted, names, kills, scripts.values()) +
         extraText +
         animsText +
         spawnScripts +
         netRailsText +
         (extra?.setupNs ?? "") +
         (extra?.optionItemsNs ?? "") +
-        (port === null ? "" : goals !== null ? goals.globalsNs : goalsScriptNs(name));
+        (port === null ? "" : goals !== null ? goals.globalsNs : goalsScriptNs(name)) +
+        calleesNs;
     // Round THAWSFX: the bouncy objects' sound types (their SoundType kept: PortedNodes.soundTypes) as the level's own
     // table, LevelRigidBodySounds (THUG2's engine reads it before RigidBodySounds - find_sound_type), and the sounds
     // they play converted from THAW's sound files, loaded by LoadTerrain (thaw_sfx.ts)
@@ -2138,6 +2197,11 @@ function cmdConvert(args: Args): void {
     thugproKills.useNs(args.ns); // (TP-76's carried scripts are decompiled with the converter's ns)
     thugproKills.useThug2(port?.thug2 ?? null); // (the scripts THUGPRO's kill-free trigger scripts call that THUG2 has)
     thugproKills.useInstall(COMPAT.killZones ? (COMPAT.goalsInstall ?? thugproGoals.openThugpro(args.thugpro)) : null);
+    // TP-80: the scripts THUGPRO's scripts brought by TPN-THAW-4 / -5 call, read from its install
+    COMPAT.calleesInstall =
+        port !== null && Object.keys(COMPAT.thugproNew).length
+            ? (COMPAT.goalsInstall ?? thugproGoals.openThugpro(args.thugpro))
+            : null;
     const sky = convertSky(args, out, report);
     for (const requested of wanted) {
         const info = BY_ZONE.get(requested.toLowerCase()) ?? BY_ZONE.get(`z_${requested.toLowerCase()}`);
@@ -2232,6 +2296,7 @@ function cmdConvert(args: Args): void {
                 setupNs: thugproNew.optionsSetupNs(setupName, resolved.options, setupCalls),
                 optionItemsNs: thugproNew.optionItemsNs(name, resolved.optionItems, resolved.names),
                 frame: tpFrame,
+                levelNodes: resolved.levelNodes,
             };
         }
         // (the collision objects with faces THAW's scene has no sector for at all - PortedNodes.sectorless, round FIX B4;

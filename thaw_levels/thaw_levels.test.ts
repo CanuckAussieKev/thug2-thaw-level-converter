@@ -727,3 +727,51 @@ test("THAW's props (rigid-body profiles) are bouncy LevelObjects with the profil
     assert.equal((commander.get("skeletonName") as Name).value, checksum("car"));
     assert.equal((commander.get("Type") as Name).value, checksum("Commander"));
 });
+
+test("pruneNewScripts: a THUGPRO script is left out only for a level node ours hasn't (round TPCALLEES)", async () => {
+    const { pruneNewScripts } = await import("./thaw_levels.ts");
+    const word = (t: string): Buffer => pack("<I", checksum(t));
+    // `script <s>  <target>:Die` / `Kill name=<target>`
+    const onObject = (s: string, target: string): Buffer =>
+        Buffer.concat([
+            Buffer.from([0x23, 0x16]),
+            word(s),
+            Buffer.from([0x01, 0x16]),
+            word(target),
+            Buffer.from([0x42, 0x16]),
+            word("Die"),
+            Buffer.from([0x01, 0x24]),
+        ]);
+    const byName = (s: string, target: string): Buffer =>
+        Buffer.concat([
+            Buffer.from([0x23, 0x16]),
+            word(s),
+            Buffer.from([0x01, 0x16]),
+            word("Kill"),
+            Buffer.from([0x16]),
+            word("Name"),
+            Buffer.from([0x07, 0x16]),
+            word(target),
+            Buffer.from([0x01, 0x24]),
+        ]);
+    const extra = {
+        scripts: new Map([
+            [checksum("A"), onObject("A", "skater")], // (no node: kept)
+            [checksum("B"), byName("B", "Z_Goal_Gaps1")], // (a goal's name: kept)
+            [checksum("C"), onObject("C", "TRG_Gone")], // (THAW's node our port left out: left out)
+            [checksum("D"), byName("D", "TRG_Theirs")], // (THUGPRO's level node ours hasn't: left out)
+            [checksum("E"), onObject("E", "TRG_Here")], // (a node ours has: kept)
+        ]),
+        levelNodes: new Set([checksum("TRG_Theirs")]),
+    } as never;
+    const here = new Struct([[new Name(checksum("Name")), new Name(checksum("TRG_Here"))]]);
+    const report: string[] = [];
+    const bad = pruneNewScripts(
+        extra,
+        [here],
+        new Set([checksum("TRG_Gone"), checksum("TRG_Here")]),
+        new Map(),
+        report,
+    );
+    assert.deepEqual([...bad].sort(), [checksum("C"), checksum("D")].sort());
+});
