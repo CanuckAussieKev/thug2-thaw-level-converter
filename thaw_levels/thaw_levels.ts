@@ -985,6 +985,9 @@ export class Port {
             findPath(resolveInstall(args.thaw, "thaw"), "data", "pak", "qb.pak.wpc")!,
             names,
         );
+        // (round PORTGAP: every script THAW defines - a call of one the translator can't bring is told apart from a
+        // THUG2 gap, and a script value THAW defines nowhere is kept as THAW ran it: script_port definedNowhere)
+        scriptPort.knowGameScripts(this.globals.flatMap((s) => [...s.scripts.keys()]));
         this.particles = thawScripts.particleTextures(args.thug2);
         this.ownParticles = new thawParticles.ThawParticles(args.thaw, names);
         this.propProfiles = propProfiles(args.thaw, names);

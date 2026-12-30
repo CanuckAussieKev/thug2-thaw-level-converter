@@ -7,8 +7,9 @@
 // randoms' own weights, switch short jumps, the inline structures as THUG2's { } tokens - a call's own one as plain
 // arguments) and brought along by its Translator: from the level's node scripts down through everything they call,
 // statement by statement left out where THUG2 hasn't the command (or the member function for the object running it,
-// or the node). THAW's game scripts are brought along only from GLOBAL_SOURCES (the gap scripts); everything else
-// THAW-only (goals, the story, its ped AI, cameras) is left out.
+// or the node). (round PORTGAP) THAW's game scripts (every file of data\pak\qb.pak.wpc: globalSources) are brought along
+// the same way, wherever THAW defines a script a brought one calls; their statements THUG2 can't run are left out as
+// the level's are.
 //
 // Nodes (made THUG2's, kept whole by nodes.convertNodes - see PortedNodes):
 //   LevelObject   THAW's moving / bouncy objects: THUG2 has the same class with the same keys (BE's bouncy trash
@@ -51,25 +52,11 @@ import * as thaw from "./thaw.ts";
 import type { OwnParticles } from "./thaw_particle_textures.ts";
 import * as thawPeds from "./thaw_peds.ts";
 
-// THAW's game script files brought along (besides the level's own): the gap helpers (Gap_Gen_Rail...), and (round
-// THAW2) THAW's car scripts - Car_Generic01 and what it runs - under OWN_PREFIX (OWN_SOURCES: every script the file
-// defines renamed, at its definition and wherever the file names it - THUG2 has scripts of the same names, its own).
+// (round THAW2) THAW's car scripts - Car_Generic01 and what it runs - under OWN_PREFIX (OWN_SOURCES: every script the
+// file defines renamed, at its definition and wherever the file names it - THUG2 has scripts of the same names, its own).
 export const OWN_SOURCES = ["scripts\\game\\misc\\sk4_scripts.qb"];
 export const OWN_PREFIX = "THAW_";
-// (round THAW2: the rigid bodies' bounce bursts - bouncy_fx.qb's dirthit01 / dirthit02, THUG2's own
-// CreateFlexibleParticleSystem with THAW's particle_data.qb parameters and emit scripts - THUG2 has none of those names)
-export const GLOBAL_SOURCES = [
-    "scripts\\game\\misc\\gap_scripts.qb",
-    "scripts\\fx\\bouncy_fx.qb",
-    "scripts\\fx\\particle_data.qb",
-    ...OWN_SOURCES,
-];
 export const LEVEL = "level";
-// (round LEFTOUTNX) THAW's game script files read but never brought: their scripts are only looked into - a test script
-// a level's condition calls (Translator.predicateTest: tod_manager_is_night, which SR_ghettobird_spot_onoff asks).
-// Their other scripts stay left out ("script not available"), as before (the TOD manager's set-up scripts drive
-// THAW's TODManager_* commands, which THUG2 hasn't).
-export const READ_SOURCES = ["scripts\\engine\\tod_manager.qb"];
 
 // The scripts a particle system's parameters name (a brought global's emitScript / updateScript - THUG2's flexible
 // particle component runs them: src/engine/objects/flexible_particle.h configure_from_data) that THUG2 hasn't.
@@ -389,17 +376,17 @@ export class ThawSource {
     }
 }
 
-// THAW's game script files (data\pak\qb.pak.wpc) whose scripts may be brought along (GLOBAL_SOURCES) or read
-// (READ_SOURCES).
+// THAW's game script files (data\pak\qb.pak.wpc), every one: what a level's scripts call of them is brought along
+// (portScripts). (round PORTGAP) Before, only four files were (the gap scripts, bouncy_fx, particle_data, sk4_scripts)
+// and tod_manager.qb read for its tests: a level script's call of a THAW script in any other file - skutils.qb's
+// exit_telescope_cam, goal_piece_goals.qb's goal_piece_goals_add_goals - was "not in THUG2" and left out.
 export function globalSources(qbPak: string, names: Map<number, string>): ThawSource[] {
     const out: ThawSource[] = [];
     for (const [entry, data] of thaw.pakFiles(qbPak)) {
-        if (!entry.path) continue;
+        if (!entry.path || entry.extension !== ".qb") continue;
         const label = entry.path.toLowerCase().replaceAll(".wpc", "");
-        if (GLOBAL_SOURCES.includes(label) || READ_SOURCES.includes(label)) {
-            const prefix = OWN_SOURCES.includes(label) ? OWN_PREFIX : "";
-            out.push(new ThawSource(new thaw.QbItems(data, entry.path, names), label, names, prefix));
-        }
+        const prefix = OWN_SOURCES.includes(label) ? OWN_PREFIX : "";
+        out.push(new ThawSource(new thaw.QbItems(data, entry.path, names), label, names, prefix));
     }
     return out;
 }
@@ -1461,7 +1448,74 @@ export class Translator extends scriptPort.Translator {
         ];
     }
 
+    // (round PORTGAP) The source's commands called inside an expression - the name heading a parenthesised expression or
+    // one of its `and` / `or` operands, `if NOT (GMan_GoalIsActive goal=m_pro_margera)`, `if (IsCreated A and IsCreated
+    // B)` - translated as the same command heading a statement or a condition is: THAW's other name of a THUG2 command
+    // (COMMAND_ALIASES), IsCreated as IsAlive (isCreated), a test the port answers (decidedTest) as its answer, 1 or 0.
+    // THUG2's evaluator calls a C function there (the decomp's token_reader.cpp push_name); a name it has no command of
+    // is pushed as itself - before, these operands kept the source's name and the test was a name, never the answer
+    // (THPG's Baltimore doors' 18 IsCreated, THP8's fan boosts' GMan_GoalIsActive). An IsCreated left out (its note: a
+    // parameter, a node not converted) is THAW's false there, 0, as a condition on it is false.
+    expressionOperands(toks: readonly Tok[]): Tok[] {
+        if (!toks.some((t) => t.t === 0x0e)) return [...toks];
+        const out: Tok[] = [];
+        let depth = 0;
+        for (let k = 0; k < toks.length; k++) {
+            const t = toks[k]!;
+            if (t.t === 0x0e) depth += 1;
+            else if (t.t === 0x0f) depth = Math.max(0, depth - 1);
+            let j = out.length - 1;
+            while (out[j]?.t === 0x39) j -= 1; // (not)
+            const start = out[j]?.t;
+            const operand = depth > 0 && t.t === 0x16 && (start === 0x0e || start === 0x32 || start === 0x33);
+            const handled = operand ? this.expressionCall(toks, k) : null;
+            if (handled === null) {
+                out.push(t);
+                continue;
+            }
+            out.push(...handled.toks);
+            k = handled.end - 1;
+        }
+        return out;
+    }
+
+    // An operand's call at toks[at] (expressionOperands): its translation and where the operand ends, or null to keep it.
+    private expressionCall(toks: readonly Tok[], at: number): { toks: Tok[]; end: number } | null {
+        const name = toks[at]!.name()!;
+        if (!ALIASES.has(name) && name !== IS_CREATED && !this.decidedCommands.has(name) && name !== GET_NODE_FLAG)
+            return null;
+        let end = at + 1;
+        let level = 0;
+        for (; end < toks.length; end++) {
+            const t = toks[end]!.t;
+            if (t === 0x0e || t === 0x03 || t === 0x05) level += 1;
+            else if ((t === 0x0f || t === 0x04 || t === 0x06) && level > 0) level -= 1;
+            else if (level === 0 && (t === 0x0f || t === 0x32 || t === 0x33 || scriptPort.EOL.includes(t))) break;
+        }
+        let call = toks.slice(at, end);
+        const i = call[0]!.i;
+        const answer = (yes: boolean): { toks: Tok[]; end: number } => {
+            const value = Buffer.alloc(4);
+            value.writeInt32LE(yes ? 1 : 0);
+            return { toks: [new Tok(0x17, value, i)], end };
+        };
+        const alias = ALIASES.get(name);
+        if (alias !== undefined) {
+            if (!this.names.has(checksum(alias))) this.names.set(checksum(alias), alias);
+            call = [scriptPort.nameTok(checksum(alias), i), ...call.slice(1)];
+            return { toks: call, end };
+        }
+        const decided = this.decidedTest(call);
+        if (decided !== null) return answer(decided);
+        if (name === IS_CREATED) {
+            const alive = this.isCreated(call);
+            return alive === null ? answer(false) : { toks: alive, end };
+        }
+        return null;
+    }
+
     override condition(toks: readonly Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] {
+        toks = this.expressionOperands(toks);
         let content = toks.filter((t) => !scriptPort.EOL.includes(t.t));
         const negated = content.length > 1 && content[0]!.t === 0x39;
         const head = content[negated ? 1 : 0];
@@ -1500,6 +1554,7 @@ export class Translator extends scriptPort.Translator {
     }
 
     override command(toks: Tok[], contexts: ReadonlySet<Context>, discover: boolean): Tok[] | null {
+        toks = this.expressionOperands(toks); // (round PORTGAP: the calls inside its expressions)
         const alias = toks.length && toks[0]!.t === 0x16 ? ALIASES.get(toks[0]!.name()!) : undefined;
         if (alias !== undefined) {
             // (THAW's other name of a THUG2 command - COMMAND_ALIASES - checked and written as THUG2's)
@@ -1656,7 +1711,8 @@ export function portScripts(
     }
     // (round NODROP: `modelRoots`, the scripts the level's THAW models hand the skater - thaw_levels convertThawModel -,
     // run on the skater as the level's own trigger scripts are, from their Source labelled `modelLabel`)
-    const allowed = new Set([...GLOBAL_SOURCES, LEVEL, ...(modelLabel ? [modelLabel] : [])]);
+    // (round PORTGAP: every source given - the level's, the game's script files, the models' - may be brought from)
+    const allowed = new Set([...sources.map((x) => x.label), LEVEL, ...(modelLabel ? [modelLabel] : [])]);
     const tr = new Translator(sources, thug2, (label) => allowed.has(label), nodeNames, allNames, names, {
         provided,
         undrawn,

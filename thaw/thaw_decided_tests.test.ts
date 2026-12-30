@@ -89,3 +89,45 @@ test("a script that only answers a test is that test; a constant answer by comma
     tr.decidedCommands = new Map([[checksum("GMan_HasActiveGoals"), false]]);
     assert.equal(tr.decidedTest([word(tr, "GMan_HasActiveGoals")]), false);
 });
+
+test("the commands called inside an expression are translated as a statement's (round PORTGAP)", () => {
+    const tr = translator();
+    tr.decidedCommands = new Map([[checksum("GMan_GoalIsActive"), false]]);
+    tr.nodeClasses.set(checksum("door_01"), "levelgeometry");
+    tr.allNodeNames.add(checksum("door_01"));
+    word(tr, "Name");
+    word(tr, "IsAlive");
+    const P = tok(0x0e);
+    const Q = tok(0x0f);
+    const text = (toks: readonly Tok[]): string[] =>
+        toks.map((t) =>
+            t.t === 0x16 ? tr.names.get(t.name()!)! : t.t === 0x17 ? `int ${t.p.readInt32LE(0)}` : `${t.t}`,
+        );
+    // NOT (GMan_GoalIsActive goal=m_pro): the port's answer, 0
+    const decided = [tok(0x39), P, word(tr, "GMan_GoalIsActive"), word(tr, "goal"), tok(0x07), word(tr, "m_pro"), Q];
+    assert.deepEqual(text(tr.expressionOperands(decided)), ["57", "14", "int 0", "15"]);
+    // (IsCreated door_01 and IsInNodeArray box): IsAlive name=door_01, THUG2's NodeExists
+    const both = [
+        P,
+        word(tr, "IsCreated"),
+        word(tr, "door_01"),
+        tok(0x33),
+        word(tr, "IsInNodeArray"),
+        word(tr, "box"),
+        Q,
+    ];
+    assert.deepEqual(text(tr.expressionOperands(both)), [
+        "14",
+        "IsAlive",
+        "Name",
+        "7",
+        "door_01",
+        "51",
+        "NodeExists",
+        "box",
+        "15",
+    ]);
+    // outside parentheses: as it is (the statement's own translation handles its head)
+    const plain = [word(tr, "IsCreated"), word(tr, "door_01")];
+    assert.deepEqual(text(tr.expressionOperands(plain)), ["IsCreated", "door_01"]);
+});
