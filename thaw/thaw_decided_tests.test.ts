@@ -131,3 +131,31 @@ test("the commands called inside an expression are translated as a statement's (
     const plain = [word(tr, "IsCreated"), word(tr, "door_01")];
     assert.deepEqual(text(tr.expressionOperands(plain)), ["IsCreated", "door_01"]);
 });
+
+// (round PORTGAP) `IsCreated <p>` of a parameter the script runs object commands on (THP8's Create_Leaf_FX:
+// `if NOT IsCreated <mangled_id>` ... `<mangled_id>:EmitRate`) asks for that object by id: ObjectExists id=<p>
+test("IsCreated of a parameter the script addresses as an object is ObjectExists id=<it>", () => {
+    const tr = translator();
+    const script = checksum("Create_Leaf_FX");
+    const param = (name: string): Tok[] => [tok(0x2d), word(tr, name)];
+    const body = [
+        tok(0x01),
+        word(tr, "IsCreated"),
+        ...param("mangled_id"),
+        tok(0x01),
+        ...param("mangled_id"),
+        tok(0x42),
+        word(tr, "EmitRate"),
+        tok(0x01),
+    ];
+    (tr.where as Map<number, unknown>).set(script, { scripts: new Map([[script, body]]) });
+    Object.assign(tr, { translating: script });
+    const out = tr.isCreated([word(tr, "IsCreated"), ...param("mangled_id")]);
+    assert.deepEqual(
+        out?.map((t) => (t.t === 0x16 ? tr.names.get(t.name()!) : t.t)),
+        ["ObjectExists", "id", 0x07, 0x2d, "mangled_id"],
+    );
+    // (a parameter the script doesn't address: left out as before)
+    Object.assign(tr, { note: () => {}, passedNames: () => null });
+    assert.equal(tr.isCreated([word(tr, "IsCreated"), ...param("other")]), null);
+});

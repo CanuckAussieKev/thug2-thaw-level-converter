@@ -1249,6 +1249,9 @@ export const SKATER: Context = scriptPort.addContext(
 // is THAW's false, decided here (isCreatedNever): `if NOT IsCreated <it>` runs its branch as in THAW - East LA's level
 // events made their new rails and signs (`create Name=Z_EL_rail_446`), which the port had left out.
 const IS_CREATED = checksum("IsCreated");
+// (round PORTGAP: IsCreated of an object's id - Translator.isCreated)
+const OBJECT_EXISTS = checksum("ObjectExists");
+const ID = checksum("id");
 // (round LEFTOUTNX) THAW's GetNodeFlag <flag>... (0x004A0760): true when any of the flags named is on. The port's node
 // flags are the ones the converter applies - THAW's non-story games' (node_flags.ts; a flag never set is off, as THAW
 // creates them) - and nothing in the port changes them (THUG2 has no ChangeNodeFlag: left out, so the nodes those flags
@@ -1399,6 +1402,17 @@ export class Translator extends scriptPort.Translator {
         return out.size ? out : null;
     }
 
+    // (round PORTGAP) Whether the source's `script` runs an object command on its parameter `param` (`<param>:...`): the
+    // parameter is an object's id there.
+    addressesObject(script: number, param: number): boolean {
+        const body = this.where.get(script)?.scripts.get(script);
+        if (body === undefined) return false;
+        return body.some(
+            (t, k) =>
+                t.t === 0x2d && body[k + 1]?.t === 0x16 && body[k + 1]!.name() === param && body[k + 2]?.t === 0x42,
+        );
+    }
+
     // `IsCreated X` / `IsCreated {X}` / `IsCreated name=X` as `IsAlive name=X` (above), or null (noted). (round TPCALLEES
     // 2) `IsCreated <p>`, a parameter, likewise as `IsAlive name=<p>` where every call of the script passes a converted
     // node of those classes (passedNames: Z_SV2's and Z_HO's hydrants, `if NOT IsCreated <water_node_1>`
@@ -1418,6 +1432,27 @@ export class Translator extends scriptPort.Translator {
                     toks[2]!,
                 ];
             }
+        }
+        if (param !== null && this.translating !== null && this.addressesObject(this.translating, param)) {
+            // (round PORTGAP) `IsCreated <p>` of a parameter the script itself runs object commands on (`<p>:EmitRate`,
+            // `<p>:Obj_SpawnScript`): <p> is an object's id - a particle system's, as THAW's createglobalfastparticlesystem
+            // makes one (CreateGameObject params={name=<Name>}) and THP8's Create_Leaf_FX finds its own (the
+            // CreateFlexibleParticleSystem object's id, MangleChecksums of its name and objID). THAW's IsCreated is true
+            // when an object has that id (its reference build, 0x0059E910 -> 0x00433980); THUG2's ObjectExists id= is
+            // the same lookup (0x00462340), the test THUG2's own CreateFlexibleParticleSystem / CreateGlobalFlexParticleSystem
+            // make of their systems. Before, left out: decided false, and `if NOT IsCreated` made every call make the
+            // system again (createglobalfastparticlesystem) or returned at once (Create_Leaf_FX: the leaves' emit rate
+            // never followed the skater).
+            const i = toks[0]!.i;
+            this.names.set(OBJECT_EXISTS, "ObjectExists");
+            this.names.set(ID, "id");
+            return [
+                scriptPort.nameTok(OBJECT_EXISTS, i),
+                scriptPort.nameTok(ID, i),
+                new Tok(0x07, Buffer.alloc(0), i),
+                toks[1]!,
+                toks[2]!,
+            ];
         }
         if (toks.some((t) => t.t === 0x2d || t.t === 0x2c)) {
             // (`IsCreated <water_node_1>`: whatever the caller passed - maybe not a node)
