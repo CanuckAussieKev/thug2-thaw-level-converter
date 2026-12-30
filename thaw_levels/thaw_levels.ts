@@ -1939,6 +1939,9 @@ export function convertLevelNodes(
     let scripts = new Map<number, Buffer>();
     let extraText = "";
     let scriptReport = "";
+    // (round PORTGAP 4: THUGPRO's scripts brought by reference name THAW's globals by the names the level declares them -
+    // core Translator.scopeCompiled; none without a translation)
+    let scoped = (code: Buffer): Buffer => code;
     let thawDefines: SourceDefines = () => null; // (TP-80's fallback: what THAW's own files define - sourceDefinesIn)
     let local = new Set<number>();
     let objectsGone: Set<number>;
@@ -1989,7 +1992,8 @@ export function convertLevelNodes(
                     `flag numbers aren't THUG2's flags): ${fromSource.flags.map((v) => qb.nameText(v, names)).join(", ")}`,
             );
         let globalsText: string;
-        [scripts, globalsText, scriptReport] = thawScripts.portScripts(
+        let translator: scriptPort.Translator;
+        [scripts, globalsText, scriptReport, , translator] = thawScripts.portScripts(
             converted,
             original,
             made,
@@ -2007,6 +2011,7 @@ export function convertLevelNodes(
             fromSource.scripts.map((v): [number, scriptPort.Context] => [v, scriptPort.SKATER]),
             fromSource.globals,
         );
+        scoped = (code) => translator.scopeCompiled(code);
         for (const tm of usedModels)
             for (const t of tm.triggers) {
                 const body = scripts.get(t);
@@ -2053,11 +2058,11 @@ export function convertLevelNodes(
                 // (THAW's own as THAW_<name>, THUGPRO's as THUGPRO_<name>, <name> the dispatcher - thug2-thugpro-compat
                 // net_scope.ts, as THUG1's TPN-THUG1-3)
                 const own = scripts.get(k) ?? null;
-                for (const [a, b] of netScope.netSplit(k, own, v, names, "THAW")) scripts.set(a, b);
+                for (const [a, b] of netScope.netSplit(k, own, scoped(v), names, "THAW")) scripts.set(a, b);
                 scope.net += 1;
                 if (own !== null) scope.thawOwn += 1;
             } else {
-                scripts.set(k, v);
+                scripts.set(k, scoped(v));
                 if (extra.replaced.has(k)) scope.every += 1;
             }
             ourReplaced.add(k);
@@ -2104,7 +2109,7 @@ export function convertLevelNodes(
             engineOnly: COMPAT.goals.engineOnly,
         });
         if (goals !== null) {
-            for (const [k, v] of goals.scripts) scripts.set(k, v);
+            for (const [k, v] of goals.scripts) scripts.set(k, scoped(v));
             for (const [k, v] of goals.names) if (!names.has(k)) names.set(k, v);
             report.push(...goals.report);
         }
@@ -2141,7 +2146,7 @@ export function convertLevelNodes(
             sourceDefines: thawDefines,
         });
         if (c !== null) {
-            for (const [k, v] of c.scripts) scripts.set(k, v);
+            for (const [k, v] of c.scripts) scripts.set(k, scoped(v));
             for (const [k, v] of c.names) if (!names.has(k)) names.set(k, v);
             calleesNs = c.globalsNs;
             report.push(...thugproGoals.calleesReport("THUGPRO's level scripts (TPN-THAW-4 / -5)", c));
@@ -2635,6 +2640,8 @@ function cmdConvert(args: Args): void {
                     : ""),
         );
     }
+    // (round PORTGAP 4: the game's state its levels' scripts read and change, once for them all - core takeStateGlobals)
+    portedLevels.addStateGlobals(manifest, scriptPort.takeStateGlobals());
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);

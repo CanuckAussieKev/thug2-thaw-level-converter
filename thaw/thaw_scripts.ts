@@ -1286,6 +1286,19 @@ const IS_ALIVE_CLASSES = new Set([
     "climbingnode",
 ]);
 
+// (round PORTGAP 4) THP8's / THPG's questions about one goal of their goal manager (GMan_*, `goal=<id>`), the engine's
+// (core ENGINE_CFUNC_NAMES - answered by THUG2's goal manager for the id): their answer for a goal that isn't there.
+// A goal the port never adds isn't there whatever runs (Translator.goalQueryAnswer).
+const GOAL_QUERIES: ReadonlyMap<number, boolean> = new Map([
+    [checksum("GMan_GoalExists"), false],
+    [checksum("GMan_GoalIsActive"), false],
+    [checksum("GMan_GoalIsInitialized"), false],
+    [checksum("GMan_HasWonGoal"), false],
+    [checksum("GMan_GoalIsFinishedDeactivating"), true],
+    [checksum("GMan_GoalIsFinishedUninitializing"), true],
+]);
+const ADD_GOAL = checksum("GoalManager_AddGoal");
+
 export class Translator extends scriptPort.Translator {
     // the converted level's nodes: name -> class (lower case), for IsCreated
     nodeClasses = new Map<number, string>();
@@ -1295,6 +1308,41 @@ export class Translator extends scriptPort.Translator {
     // such thing (THP8's goal manager with no goal: thp8_levels DECIDED_TESTS) - command -> its answer
     decidedCommands: ReadonlyMap<number, boolean> = new Map();
     private objectIdsMemo: Set<number> | null = null;
+    private goalsAddedMemo: Set<number> | null = null;
+
+    // (round PORTGAP 4) The goals the port can add to THUG2's goal manager: `GoalManager_AddGoal name=<id>` in the
+    // source's scripts (THP8's GMan_AddGoal / GMan_AddGoals are not in THUG2 and are left out: none of those goals is
+    // ever there - thp8_levels DECIDED_TESTS).
+    goalsAdded(): Set<number> {
+        if (this.goalsAddedMemo !== null) return this.goalsAddedMemo;
+        const out = new Set<number>();
+        const name = checksum("name");
+        for (const source of new Set(this.where.values()))
+            for (const toks of source.scripts.values())
+                toks.forEach((t, k) => {
+                    if (t.t !== 0x16 || t.name() !== ADD_GOAL) return;
+                    for (const [key, value] of scriptPort.argsOf(toks.slice(k + 1, k + 12)))
+                        if (key === name && value.t === 0x16) out.add(value.name()!);
+                });
+        this.goalsAddedMemo = out;
+        return out;
+    }
+
+    // (round PORTGAP 4) A GMan question about one goal (GOAL_QUERIES) whose answer is known in the port: a goal no
+    // script of the port adds (goalsAdded) and THUG2 knows no name of - THP8's career goals, which its own GMan_AddGoal
+    // made (Factory's `GMan_GoalExists goal=m_unlock_factory`) -, the answer for a goal that isn't there. Null: asked of
+    // the engine.
+    goalQueryAnswer(toks: readonly Tok[]): boolean | null {
+        const answer = GOAL_QUERIES.get(toks[0]?.name() ?? -1);
+        if (answer === undefined || toks.some((t) => t.t === 0x2d || t.t === 0x2c)) return null;
+        const goal = scriptPort
+            .argsOf(toks.slice(1))
+            .find(([key, value]) => key === checksum("goal") && value.t === 0x16);
+        if (goal === undefined) return null;
+        const id = goal[1].name()!;
+        if (this.goalsAdded().has(id) || this.thug2.globals.has(id) || this.thug2.scripts.has(id)) return null;
+        return answer;
+    }
 
     // (round LEFTOUTNX) The name THAW's IsCreated reads (IS_CREATED): the first unnamed name; `name=X` as before (THUG2's
     // IsAlive form); null for a parameter (`IsCreated <water_node_1>`: whatever the caller passed) or no name at all.
@@ -1371,6 +1419,8 @@ export class Translator extends scriptPort.Translator {
         const constant = this.decidedCommands.get(head.name()!);
         if (constant !== undefined && toks[1]?.t !== 0x42) return constant;
         if (head.name() === IS_CREATED && this.isCreatedNever(toks)) return false;
+        const goal = this.goalQueryAnswer(toks);
+        if (goal !== null) return goal;
         if (head.name() === GET_NODE_FLAG && this.nodeFlags !== null) {
             const flags = scriptPort.argsOf(toks.slice(1));
             if (!flags.length || flags.some(([key, value]) => key !== null || value.t !== 0x16)) return null;
@@ -1517,7 +1567,13 @@ export class Translator extends scriptPort.Translator {
     // An operand's call at toks[at] (expressionOperands): its translation and where the operand ends, or null to keep it.
     private expressionCall(toks: readonly Tok[], at: number): { toks: Tok[]; end: number } | null {
         const name = toks[at]!.name()!;
-        if (!ALIASES.has(name) && name !== IS_CREATED && !this.decidedCommands.has(name) && name !== GET_NODE_FLAG)
+        if (
+            !ALIASES.has(name) &&
+            name !== IS_CREATED &&
+            !this.decidedCommands.has(name) &&
+            name !== GET_NODE_FLAG &&
+            !GOAL_QUERIES.has(name)
+        )
             return null;
         let end = at + 1;
         let level = 0;
@@ -1733,7 +1789,7 @@ export function portScripts(
     // a name a brought THUGPRO script calls or uses and THUGPRO defines nowhere (TP-80's fallback)
     extraRoots: readonly [number, Context][] = [],
     extraGlobals: readonly number[] = [],
-): [Map<number, Buffer>, string, string, Map<string, number>] {
+): [Map<number, Buffer>, string, string, Map<string, number>, scriptPort.Translator] {
     const allNames = new Set<number>();
     for (const x of array) {
         const name = x instanceof Struct ? x.get("Name") : undefined;
@@ -1756,6 +1812,9 @@ export function portScripts(
         // (round THAWDROPS) the source's globals its scripts change are its own copies (`<game>_global_<name>`) where THUG2
         // has a global of the name - the flags' globals likewise (flagScope)
         scopeGlobals: game,
+        // (round PORTGAP 4: every global the level brings is the game's own copy, and the game's state - a global of its
+        // own files its scripts change - one for every level: core levelLabels)
+        levelLabels: [LEVEL],
         ...(platform === undefined ? {} : { platform }),
         // (THAW's proximity nodes are THUG2's: their scripts' `if Inside` is THUG2's Inside command - PortedNodes.proximNode)
         proximInside: true,
@@ -1860,5 +1919,7 @@ export function portScripts(
         .sort()
         .map((n) => `${n} = 0\n`)
         .join("");
-    return [out, tr.globalsNs() + flagLines, report, tr.leftOut];
+    tr.scopeNodes(converted); // (round PORTGAP 4: the nodes name THAW's globals by their declared names)
+    // (the translator too: THUGPRO's scripts brought after name THAW's globals by its declared names - scopeCompiled)
+    return [out, tr.globalsNs() + flagLines, report, tr.leftOut, tr];
 }
