@@ -14,11 +14,13 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { FormatError } from "thug2-level-converter-core/level_port/binio.ts";
 import * as common from "thug2-level-converter-core/level_port/common.ts";
 import { recordDrop, setDropScope } from "thug2-level-converter-core/level_port/drop_audit.ts";
 import * as geometry from "thug2-level-converter-core/level_port/geometry.ts";
+import * as modeLayers from "thug2-level-converter-core/level_port/mode_layers.ts";
 import * as nodes from "thug2-level-converter-core/level_port/nodes.ts";
 import * as pedRigs from "thug2-level-converter-core/level_port/ped_rigs.ts";
 import * as pedsCars from "thug2-level-converter-core/level_port/peds_cars.ts";
@@ -117,6 +119,7 @@ export const COMPAT = {
     spawns: new Map<string, ZoneSpawns>(),
     // TP-5...TP-9: THUGPRO's other hand edits (thugpro_edits.ts), the profile's sections by name
     edits: {} as Record<string, Record<string, unknown>>,
+    restartsOnly: false, // (profile "free-skate", round NETSCOPE: of the node edits the restarts')
     // TPN-THAW-1...TPN-THAW-5: THUGPRO's own content, by reference (thugpro_new.ts; --no-thugpro-new: none)
     thugproNew: {} as Record<string, thugproNew.ZoneNew>,
     // TP-40: THUGPRO's node flag values where they differ from THAW's non-story ones, per zone (zoneNodeFlags)
@@ -128,26 +131,7 @@ export const COMPAT = {
     // opened it (none there, or no THUGPRO content: nothing)
     calleesInstall: null as thugproGoals.ThugproScripts | null,
     killZones: false, // (TP-76: THUGPRO's kill zones - thug2-thugpro-compat/thugpro_kills.ts)
-    // TP-9's network split (thaw_levels.json `collision_scope` network_only_set, round FIX B3): a TP-9 edit that sets any
-    // of these face bits goes only into the level's network collision (networkOnly)
-    netOnlySet: 0,
 };
-
-// Whether a TP-9 face edit belongs to network games only: it sets a bit of `collision_scope` network_only_set (0x10,
-// non-collidable: THAW's skater collides with those faces - its feelers skip only 0x10 faces, as THUG2's, coll_obj.h
-// - and THUGPRO's passes through them; a physical difference, so single-player keeps THAW's face and network games get
-// THUGPRO's). Such edits go into <level>_network.col.xbx, which THUG2 loads in a network game instead of
-// <level>.col.xbx (engine_scene_sectors.cpp WorldScene::load_collision_file); the base file keeps THAW's faces.
-export const networkOnly = (edit: thugproEdits.FaceEdit): boolean => (edit[1] & COMPAT.netOnlySet) !== 0;
-
-// A copy of a collision file whose objects and faces can be edited apart from the original's.
-export function copyCol(col: thug2Col.ColFile): thug2Col.ColFile {
-    const out: thug2Col.ColFile = {
-        objects: col.objects.map((o) => ({ ...o, faces: o.faces.map((f) => [...f] as thug2Col.Face) })),
-    };
-    if (col.pad !== undefined) out.pad = col.pad;
-    return out;
-}
 
 // TP-40 (thaw_levels.json `node_flag_values`): one flag's value in THUGPRO's table and in THAW's non-story state.
 export interface NodeFlagValue {
@@ -160,7 +144,11 @@ export interface NodeFlagValue {
 export const newFor = (zone: string): thugproNew.ZoneNew | null => COMPAT.thugproNew[zone.toUpperCase()] ?? null;
 
 // TP-5...TP-9: the zone's edits from the profile, or null (none, or --compat none).
-export const editsFor = (zone: string): thugproEdits.ZoneEdits | null => thugproEdits.zoneEdits(COMPAT.edits, zone);
+// (Free skate - profile "free-skate", round NETSCOPE: the restarts' only.)
+export const editsFor = (zone: string): thugproEdits.ZoneEdits | null => {
+    const edits = thugproEdits.zoneEdits(COMPAT.edits, zone);
+    return edits !== null && COMPAT.restartsOnly ? thugproEdits.restartsAlone(edits) : edits;
+};
 
 // TP-4 (thug2-thugpro-compat/thugpro/thaw_levels.json `spawns`): a network spawn - a restart with Multiplayer / Horse / CTF /
 // Team in its restart_types - as THUGPRO's THAW port has it where THUGPRO hand-edited it (moved it, changed its
@@ -188,6 +176,7 @@ export interface SpawnEdit {
 // The compatibility profile's THAW data (thug2-thugpro-compat/profile.ts): "thugpro" (the default) or "none".
 export function setCompat(name: string, withThugproNew = true): void {
     const profile = compat.load(name);
+    COMPAT.restartsOnly = compat.restartsOnly(profile);
     COMPAT.thugproNew = withThugproNew ? thugproNew.fromEntries(compat.thugproNew(profile, "thaw_levels")) : {};
     COMPAT.levelNames = new Map(Object.entries(profile.section("thaw_levels", "level_names")) as [string, string][]);
     COMPAT.goals = thugproGoals.goalSettings(profile.file("thaw_levels"));
@@ -217,8 +206,6 @@ export function setCompat(name: string, withThugproNew = true): void {
     COMPAT.keepTriggerFaces =
         (profile.section("thaw_levels", "face_flags") as { keep_trigger_faces?: boolean }).keep_trigger_faces === true;
     COMPAT.colEdits = profile.section("thaw_levels", "hand_edits");
-    COMPAT.netOnlySet =
-        (profile.section("thaw_levels", "collision_scope") as { network_only_set?: number }).network_only_set ?? 0;
     COMPAT.frameAdjust = new Map(
         Object.entries(profile.section("thaw_levels", "frame_adjust")) as [string, number[]][],
     );
@@ -2313,6 +2300,9 @@ export interface Args {
     thugpro: string; // TPN-THAW-1...TPN-THAW-5: THUGPRO's install, read for its own content
     noThugproNew: boolean; // --no-thugpro-new: THUGPRO's hand edits only, not its own content
     noPortChanges: boolean; // --no-port-changes: THAW's own data but for the changes a level needs to load
+    // --one-view: the profile's conversion alone, no network variants (what core level_port/mode_layers.ts compares)
+    oneView: boolean;
+    argv: string[]; // the command line as given (the conversion for the modes outside network games)
 }
 
 // TPN-THAW-1 / TPN-THAW-2: the resolved collision objects into THAW's collision (in place; THUGPRO's frame -> THAW's):
@@ -2538,15 +2528,8 @@ function cmdConvert(args: Args): void {
         // graffiti code tolerates it - PC-THAW-5 retired, round TPPASS2-GEO)
         let nodeText = level.text;
         let col = convertCol(colIn, (c) => level.triggers.has(c), shift, level.objectsGone, level.local);
-        // (TP-9; its network-only edits into a second file for network games: networkOnly, round FIX B3)
-        let netCol: thug2Col.ColFile | null = null;
-        if (edits !== null) {
-            const net = copyCol(col);
-            const both = (e: thugproEdits.FaceEdit) => !networkOnly(e);
-            thugproEdits.applyFaceEdits(edits, col, nodeReport, both);
-            thugproEdits.applyFaceEdits(edits, net, [], both);
-            if (thugproEdits.applyFaceEdits(edits, net, nodeReport, networkOnly, ` - network games only`)) netCol = net;
-        }
+        // (TP-9)
+        if (edits !== null) thugproEdits.applyFaceEdits(edits, col, nodeReport);
         // (TP-37 / TP-38 / TP-39: THUGPRO's per-face edits of this zone's collision, hand_edits.ts)
         // (the breakables' too: their faces are THAW's, as THUGPRO's - round TPGEO3)
         const colEdits = handEdits.levelColEdits(COMPAT.colEdits, name);
@@ -2554,16 +2537,10 @@ function cmdConvert(args: Args): void {
             const [edited, lines] = handEdits.applyColEdits(col, colEdits, name);
             col = edited;
             nodeReport.push(...lines);
-            if (netCol !== null) netCol = handEdits.applyColEdits(netCol, colEdits, name)[0];
         }
-        // (THUG2 plays the sounds of the terrains a level's LoadTerrain loads: every terrain the collision's faces have -
-        // the network collision's too - is loaded: nodes.withLoadTerrain, round TERRAINSOUND)
-        nodeText = nodes.withLoadTerrain(
-            nodeText,
-            nodes.terrainNames(
-                new Set([...nodes.colTerrains(col), ...(netCol === null ? [] : nodes.colTerrains(netCol))]),
-            ),
-        );
+        // (THUG2 plays the sounds of the terrains a level's LoadTerrain loads: every terrain the collision's faces have is
+        // loaded: nodes.withLoadTerrain, round TERRAINSOUND)
+        nodeText = nodes.withLoadTerrain(nodeText, nodes.terrainNames(nodes.colTerrains(col)));
         writeLevelQb(args.ns, nodeText, path.join(levelDir, `${name}.qb`), level.scripts, names, level.drop);
         // (round THAWPROX2: the streams its scripts play - THAW's, THUGPRO's, the goals' - for the stream pack)
         if (port !== null) for (const c of streamPack.streamsPlayed(level.scripts.values())) port.streams.add(c);
@@ -2583,12 +2560,6 @@ function cmdConvert(args: Args): void {
             fs.mkdirSync(path.dirname(file), { recursive: true });
             fs.writeFileSync(file, s.data);
         }
-        const netFile = path.join(levelDir, `${name}_network.col.xbx`);
-        if (netCol !== null) {
-            const data = thug2Col.writeCol(netCol);
-            thug2Col.readCol(data, `${name}_network`);
-            fs.writeFileSync(netFile, data);
-        } else fs.rmSync(netFile, { force: true });
         common.reportLevel(report, name, scene, textures, col, warnings);
         report.push(...nodeReport);
         // (round NOHIDE: no proximity hiding - core proxim_hide.ts on the ported proximity nodes - thaw_scripts.ts
@@ -2643,6 +2614,11 @@ function cmdConvert(args: Args): void {
     // (round PORTGAP 4: the game's state its levels' scripts read and change, once for them all - core takeStateGlobals)
     portedLevels.addStateGlobals(manifest, scriptPort.takeStateGlobals());
     portedLevels.writeManifest(path.join(out, portedLevels.MANIFEST), manifest);
+    // (round NETSCOPE: THUGPRO's edits in network games only - the same levels converted again as every other mode plays
+    // them, --compat free-skate, their files the levels' own and those a network game has other its network variants -
+    // core level_port/mode_layers.ts)
+    if (args.compat === modeLayers.NETWORK_PROFILE && !args.oneView)
+        modeLayers.networkLayer(fileURLToPath(import.meta.url), args.argv, out, report);
     print(report.join("\n"));
     print(`wrote ${out} (${manifest.levels.length} levels)`);
     for (const line of staging.finish(out)) print(line);
@@ -2711,8 +2687,8 @@ function cmdSelfcheck(args: Args): number {
 
 const USAGE =
     "usage: thaw_levels.ts [-h] [--thug2 THUG2] [--thaw THAW] [--out OUT] [--ns NS] [--frame {thugpro,recentre}]\n" +
-    "                      [--recentre RECENTRE] [--compat {thugpro,none}] [--legacy-names] [--static]\n" +
-    "                      [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes]\n" +
+    "                      [--recentre RECENTRE] [--compat {thugpro,free-skate,identity,none}] [--legacy-names] [--static]\n" +
+    "                      [--thugpro THUGPRO] [--no-thugpro-new] [--no-port-changes] [--one-view]\n" +
     "                      {convert,selfcheck} [levels ...]";
 
 // argparse's error: the usage and the message on stderr, exit code 2.
@@ -2772,6 +2748,8 @@ export function parseCommandLine(argv: readonly string[]): Args {
         thugpro: v.thugpro ?? thugproNew.DEFAULT_THUGPRO,
         noThugproNew: v["no-thugpro-new"] ?? false,
         noPortChanges: v["no-port-changes"] ?? false,
+        oneView: v["one-view"] ?? false,
+        argv: [...argv],
     };
 }
 
@@ -2794,6 +2772,7 @@ const OPTIONS = {
     "no-thugpro-new": { type: "boolean" }, // --compat thugpro without THUGPRO's own content (its hand edits only)
     // our own changes (port_changes, PC-THAW-n) left out but those a level needs to load (`required`)
     "no-port-changes": { type: "boolean" },
+    "one-view": { type: "boolean" }, // the profile's conversion alone: no network variants
 } as const;
 
 export function main(argv: readonly string[] = process.argv.slice(2)): number {

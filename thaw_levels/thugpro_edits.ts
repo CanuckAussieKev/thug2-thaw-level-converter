@@ -23,6 +23,7 @@ import { checksum, Name, type QbValue, Struct, Vector } from "thug2-level-conver
 import type * as tex from "thug2-level-converter-core/level_port/tex.ts";
 import * as thug2Col from "thug2-level-converter-core/level_port/thug2_col.ts";
 import { Float, parseHexInt } from "thug2-level-converter-core/lib/numbers.ts";
+import * as editEffects from "thug2-thugpro-compat/edit_effects.ts";
 import type * as thaw from "../thaw/thaw.ts";
 
 // --- the data ---------------------------------------------------------------------------------------------------
@@ -89,7 +90,21 @@ export interface ZoneEdits {
     removedSectors: string[];
     added: AddedNode[];
     faces: Record<string, FaceEdits>;
+    restartsOnly?: boolean; // (profile "free-skate": the edits to Restart nodes only - round NETSCOPE)
 }
+
+// Free skate's share of a zone's edits (round NETSCOPE): the geometry's THAW's (its frame's archive kept, TP-54), of
+// the node edits those to restarts (applyNodeEdits tells them by the node's class).
+export const restartsAlone = (e: ZoneEdits): ZoneEdits => ({
+    ...e,
+    geometry: {},
+    clusters: {},
+    imported: [],
+    removedCollision: [],
+    removedSectors: [],
+    faces: {},
+    restartsOnly: true,
+});
 
 export function emptyEdits(): ZoneEdits {
     return {
@@ -397,23 +412,36 @@ export function applyNodeEdits(
         });
     };
     reindex();
+    // (the edits name a renamed node by its new name: a rename not applied here - its new name to the one it keeps)
+    const unrenamed = new Map<number, number>();
+    const counted = { moved: 0, renamed: 0, flags: 0, removed: 0, added: 0 };
     const find = (text: string, what: string): Struct => {
         const i = index.get(nameValue(text));
-        const n = i === undefined ? undefined : out[i];
+        const at = i ?? index.get(unrenamed.get(nameValue(text)) ?? -1);
+        const n = at === undefined ? undefined : out[at];
         if (!(n instanceof Struct)) throw new FormatError(`${what}: no node ${text} in the level`);
         return n;
     };
     const key = (text: string): Name => nameFor(text, names);
+    const inScope = (n: Struct): boolean => !edits.restartsOnly || editEffects.restartNode(n);
     const linksOf = (list: readonly string[]): number[] =>
         list.map((t) => index.get(nameValue(t))).filter((i): i is number => i !== undefined);
     // TP-5 renames first (the other edits name the nodes by THUGPRO's names)
-    for (const r of edits.renamed) find(r.node, "TP-5 rename").set("Name", key(r.to));
+    for (const r of edits.renamed) {
+        const n = find(r.node, "TP-5 rename");
+        if (inScope(n)) {
+            n.set("Name", key(r.to));
+            counted.renamed += 1;
+        } else unrenamed.set(nameValue(r.to), nameValue(r.node));
+    }
     reindex();
     // (TP-5's Links are set once TP-8's nodes are in: a THAW node THUGPRO links to one of its added nodes - Kyoto's
     // Z_JA_TRG_783 -> TRG_TP_DDR_RAIL_1 - lost its link when they were set before, round FIX B5)
     const relinked: [Struct, readonly string[]][] = [];
     for (const m of edits.moved) {
         const n = find(m.node, "TP-5");
+        if (!inScope(n)) continue;
+        counted.moved += 1;
         if (m.pos !== undefined) n.set("Pos", new Vector("vector", m.pos)); // (THAW's nodes have Pos)
         if (m.angles !== undefined) n.set("Angles", new Vector("vector", m.angles));
         if (m.links !== undefined) relinked.push([n, m.links]);
@@ -434,6 +462,8 @@ export function applyNodeEdits(
     const offlineKept = { removed: 0, added: 0 };
     for (const f of edits.flags) {
         const n = find(f.node, "TP-6");
+        if (!inScope(n)) continue;
+        counted.flags += 1;
         const { add, remove, offline } = netGamesOnly(f, n);
         if (offline === "removed") offlineKept.removed += 1;
         if (offline === "added") offlineKept.added += 1;
@@ -448,14 +478,18 @@ export function applyNodeEdits(
     // TP-7: placeholders of a class nothing keeps (the Links are renumbered later)
     const placeholder = new Struct([[new Name(checksum("Class")), new Name(checksum("LeftOut"))]]);
     for (const text of edits.removedNodes) {
-        const i = index.get(nameValue(text));
+        const i = index.get(nameValue(text)) ?? index.get(unrenamed.get(nameValue(text)) ?? -1);
         if (i === undefined) throw new FormatError(`TP-7: no node ${text} in the level`);
+        if (!inScope(out[i] as Struct)) continue;
+        counted.removed += 1;
         out[i] = placeholder;
     }
     // TP-8: added nodes, then their Links (to each other too)
     const added: [Struct, readonly string[]][] = [];
     for (const a of edits.added) {
         const s = new Struct(a.entries.map(([k, v]) => [k === null ? null : key(k), decodeValue(v, names)]));
+        if (!inScope(s)) continue;
+        counted.added += 1;
         out.push(s);
         added.push([s, a.links ?? []]);
     }
@@ -466,22 +500,24 @@ export function applyNodeEdits(
     }
     for (const [n, links] of relinked) {
         const missing = links.filter((t) => !index.has(nameValue(t)));
-        if (missing.length) throw new FormatError(`TP-5: no node ${missing.join(", ")} in the level (Links)`);
+        // (free skate: a link to a node only network games have is left off)
+        if (missing.length && !edits.restartsOnly)
+            throw new FormatError(`TP-5: no node ${missing.join(", ")} in the level (Links)`);
         const l = linksOf(links);
         if (l.length) n.set("Links", l);
         else n.remove("Links");
     }
     if (!names.has(checksum("Links"))) names.set(checksum("Links"), "Links");
     const counts = [
-        edits.moved.length ? `TP-5: ${edits.moved.length} node(s) moved` : "",
-        edits.renamed.length ? `${edits.renamed.length} renamed` : "",
-        edits.flags.length ? `TP-6: ${edits.flags.length} node(s) with THUGPRO's flags / keys` : "",
+        counted.moved ? `TP-5: ${counted.moved} node(s) moved` : "",
+        counted.renamed ? `${counted.renamed} renamed` : "",
+        counted.flags ? `TP-6: ${counted.flags} node(s) with THUGPRO's flags / keys` : "",
         offlineKept.removed + offlineKept.added
             ? `absent in network games, THAW's CreatedAtStart kept offline: ${offlineKept.removed} not taken off, ${offlineKept.added} not put on`
             : "",
         renamedClusters ? `${renamedClusters} node(s) in THUGPRO's cluster names` : "",
-        edits.removedNodes.length ? `TP-7: ${edits.removedNodes.length} node(s) out` : "",
-        edits.added.length ? `TP-8: ${edits.added.length} node(s) added` : "",
+        counted.removed ? `TP-7: ${counted.removed} node(s) out` : "",
+        counted.added ? `TP-8: ${counted.added} node(s) added` : "",
     ].filter((x) => x);
     if (counts.length) report.push(`  ${counts.join("; ")}`);
     return out;
@@ -489,18 +525,8 @@ export function applyNodeEdits(
 
 // --- collision faces (TP-9) -------------------------------------------------------------------------------------
 
-// One TP-9 edit: [face index, flags set, flags cleared, terrain (-1: unchanged)].
-export type FaceEdit = FaceEdits["edits"][number];
-
-// The converted collision's faces with THUGPRO's per-face flag and terrain edits: in place - the edits `which` takes
-// (default: all; the network collision's split, thaw_levels.ts networkOnly). Returns the faces edited.
-export function applyFaceEdits(
-    edits: ZoneEdits,
-    col: thug2Col.ColFile,
-    report: string[],
-    which: (edit: FaceEdit) => boolean = () => true,
-    what = "",
-): number {
+// The converted collision's faces with THUGPRO's per-face flag and terrain edits: in place. Returns the faces edited.
+export function applyFaceEdits(edits: ZoneEdits, col: thug2Col.ColFile, report: string[]): number {
     let faces = 0;
     let objects = 0;
     for (const [text, e] of Object.entries(edits.faces)) {
@@ -509,17 +535,16 @@ export function applyFaceEdits(
         if (o.faces.length !== e.faces) {
             throw new FormatError(`TP-9: ${text} has ${o.faces.length} faces, the profile's edits are for ${e.faces}`);
         }
-        const taken = e.edits.filter(which);
-        for (const [i, set, clear, terrain] of taken) {
+        for (const [i, set, clear, terrain] of e.edits) {
             const f = o.faces[i]!;
             f[0] = (f[0] | set) & ~clear & 0xffff;
             if (terrain >= 0) f[1] = terrain;
             faces += 1;
         }
-        if (taken.length) objects += 1;
+        if (e.edits.length) objects += 1;
     }
     if (faces) {
-        report.push(`  TP-9: ${faces} collision face(s) in ${objects} object(s) with THUGPRO's flags / terrain${what}`);
+        report.push(`  TP-9: ${faces} collision face(s) in ${objects} object(s) with THUGPRO's flags / terrain`);
     }
     return faces;
 }
